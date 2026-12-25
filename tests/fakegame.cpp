@@ -75,8 +75,12 @@ int main(int argc, char** argv) {
     auto& e = events[SCS_TELEMETRY_EVENT_frame_start]; e.first(SCS_TELEMETRY_EVENT_frame_start, &fs, e.second);
     set(SCS_TELEMETRY_CHANNEL_game_time, u(1500 + f / 10)); set(SCS_TELEMETRY_CHANNEL_local_scale, fl(19));
     // 0.5 km and 0.2 l per second
-    set(SCS_TELEMETRY_TRUCK_CHANNEL_speed, fl(22.5f)); set(SCS_TELEMETRY_TRUCK_CHANNEL_fuel, fl(640.f - f * 0.004f)); set(SCS_TELEMETRY_TRUCK_CHANNEL_odometer, fl(1000 + f * 0.01f));
-    set(SCS_TELEMETRY_TRUCK_CHANNEL_engine_enabled, bo(true));
+    set(SCS_TELEMETRY_TRUCK_CHANNEL_speed, fl(22.5f)); 
+    // Halfway the engine is off for a second and 200 litres go into the tank, in Berlin.
+    int pumping = f < frames / 2 ? 0 : f < frames / 2 + 50 ? f - frames / 2 : 50;
+    set(SCS_TELEMETRY_TRUCK_CHANNEL_fuel, fl(640.f - f * 0.004f + pumping * 4));
+    scs_value_t pl{}; pl.type = SCS_VALUE_TYPE_dplacement; pl.value_dplacement.position = {10123.25, 45.5, -9876.75}; set(SCS_TELEMETRY_TRUCK_CHANNEL_world_placement, pl); set(SCS_TELEMETRY_TRUCK_CHANNEL_odometer, fl(1000 + f * 0.01f));
+    set(SCS_TELEMETRY_TRUCK_CHANNEL_engine_enabled, bo(pumping == 0 || pumping == 50));
     if (f == frames / 4) gameplay("player.tollgate.paid", {nv("pay.amount", s64(42))});
     if (f == frames / 3) gameplay("player.fined", {nv("fine.offence", str("speeding")), nv("fine.amount", s64(550))});
     if (f == frames * 3 / 4) { config("job", {}); gameplay("job.delivered", {nv("revenue", s64(24800)), nv("earned.xp", si(905)), nv("cargo.damage", fl(0.013f)), nv("distance.km", fl(581.2f)), nv("delivery.time", u(612)), nv("auto.park.used", bo(false)), nv("auto.load.used", bo(true))}); }

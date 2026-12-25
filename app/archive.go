@@ -22,7 +22,8 @@ import (
 const maxEntry = 32 << 20
 
 type archive interface {
-	names() []string // without a leading slash
+	names() []string          // without a leading slash
+	list(dir string) []string // the files right inside a folder, without its name
 	has(path string) bool
 	read(path string) ([]byte, error)
 	complete() bool // false when the archive hides names of its files
@@ -61,6 +62,15 @@ func openArchive(path string) (archive, error) {
 	return a, nil
 }
 
+func inside(names []string, dir string) (out []string) {
+	for _, n := range names {
+		if rest, ok := strings.CutPrefix(n, dir+"/"); ok && !strings.Contains(rest, "/") {
+			out = append(out, rest)
+		}
+	}
+	return
+}
+
 // ---- folder ----
 
 type folderArchive struct {
@@ -83,10 +93,11 @@ func openFolder(root string) (archive, error) {
 	return a, err
 }
 
-func (a *folderArchive) names() []string      { return sortedKeys(a.files) }
-func (a *folderArchive) has(path string) bool { return a.files[path] != "" }
-func (a *folderArchive) complete() bool       { return true }
-func (a *folderArchive) Close() error         { return nil }
+func (a *folderArchive) names() []string          { return sortedKeys(a.files) }
+func (a *folderArchive) list(dir string) []string { return inside(a.names(), dir) }
+func (a *folderArchive) has(path string) bool     { return a.files[path] != "" }
+func (a *folderArchive) complete() bool           { return true }
+func (a *folderArchive) Close() error             { return nil }
 func (a *folderArchive) read(path string) ([]byte, error) {
 	real := a.files[path]
 	if real == "" {
@@ -124,10 +135,11 @@ func openZip(f *os.File, size int64) (archive, error) {
 	return a, nil
 }
 
-func (a *zipArchive) names() []string      { return sortedKeys(a.files) }
-func (a *zipArchive) has(path string) bool { return a.files[path] != nil }
-func (a *zipArchive) complete() bool       { return true }
-func (a *zipArchive) Close() error         { return a.f.Close() }
+func (a *zipArchive) names() []string          { return sortedKeys(a.files) }
+func (a *zipArchive) list(dir string) []string { return inside(a.names(), dir) }
+func (a *zipArchive) has(path string) bool     { return a.files[path] != nil }
+func (a *zipArchive) complete() bool           { return true }
+func (a *zipArchive) Close() error             { return a.f.Close() }
 
 // read ignores the encryption flag and odd method numbers that some mods set to confuse zip tools; the game ignores them too.
 func (a *zipArchive) read(path string) ([]byte, error) {
@@ -165,13 +177,13 @@ type hashArchive struct {
 	version int
 	salt    uint16
 	entries map[uint64][]hashEntry
-	paths   map[string]bool
+	paths   map[string]bool // filled by the first look at the names: the game's own archives have hundreds of thousands
 	files   int
 }
 
 func openHashFS(f *os.File, head []byte, size int64) (archive, error) {
 	le := binary.LittleEndian
-	a := &hashArchive{f: f, version: int(le.Uint16(head[4:])), salt: le.Uint16(head[6:]), entries: map[uint64][]hashEntry{}, paths: map[string]bool{}}
+	a := &hashArchive{f: f, version: int(le.Uint16(head[4:])), salt: le.Uint16(head[6:]), entries: map[uint64][]hashEntry{}}
 	if string(head[8:12]) != "CITY" {
 		return nil, fmt.Errorf("unknown hash method %q", head[8:12])
 	}
@@ -193,12 +205,32 @@ func openHashFS(f *os.File, head []byte, size int64) (archive, error) {
 			a.files++
 		}
 	}
+	return a, nil
+}
+
+func (a *hashArchive) look() {
+	if a.paths != nil {
+		return
+	}
+	a.paths = map[string]bool{}
 	a.walk("", 0)
 	// Many mods leave the listings out; the manifest is nearly always there.
 	if a.has("manifest.sii") {
 		a.paths["manifest.sii"] = true
 	}
-	return a, nil
+}
+
+func (a *hashArchive) list(dir string) (out []string) {
+	for _, e := range a.entries[a.hash(dir)] {
+		if b, err := a.content(e); e.dir && err == nil {
+			for _, n := range a.listing(b) {
+				if n[0] != '*' && n[0] != '/' {
+					out = append(out, n)
+				}
+			}
+		}
+	}
+	return
 }
 
 func (a *hashArchive) section(at, n, size int64) ([]byte, error) {
@@ -355,12 +387,12 @@ func (a *hashArchive) listing(b []byte) (out []string) {
 	return
 }
 
-func (a *hashArchive) names() []string { return sortedKeys(a.paths) }
+func (a *hashArchive) names() []string { a.look(); return sortedKeys(a.paths) }
 func (a *hashArchive) has(path string) bool {
 	es := a.entries[a.hash(path)]
 	return len(es) > 0 && !es[0].dir
 }
-func (a *hashArchive) complete() bool { return len(a.paths) >= a.files }
+func (a *hashArchive) complete() bool { a.look(); return len(a.paths) >= a.files }
 func (a *hashArchive) Close() error   { return a.f.Close() }
 func (a *hashArchive) read(path string) ([]byte, error) {
 	for _, e := range a.entries[a.hash(path)] {

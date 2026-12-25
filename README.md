@@ -45,8 +45,10 @@ Start **TruckSim Toolbox**, start the game, accept the notice about SDK features
 
 - Deliveries of the last game session are added even if you open the program afterwards. The plugin forgets them when the game starts
   again, so turn on **Start recording when I log in** on the Setup page to miss nothing.
-- The game does not report fuel prices. Fuel costs are the litres measured while the program ran, times the price you set. The company
-  pays the fuel of quick jobs.
+- **Fuel:** the game reports how much you filled up, but not what you paid. The program finds the country of the pump from the truck's
+  position and reads its price from the game's files and from your active mods. When the game saves, it compares your bank balance with
+  the save before: if the money that is gone fits the price of that country or of a close neighbour, that is what you paid. If neither
+  is known, the price from the Setup page counts. Fuel can only be measured while the program runs, and quick jobs cost you none.
 - When you load an older save, a delivery that it has not seen yet goes back to "on the road", so nothing counts twice.
 - Bus jobs are recorded, but their route may be missing.
 
@@ -64,7 +66,7 @@ It runs by itself after a crash, or with **Check again**. It only reads; it neve
 The result is evidence, not proof. If the log names no cause, it says so and explains how to find the mod by halves.
 To manage your load order, try [Easy SCSModManager](https://github.com/Switch-Bros/easy-scsmodmanager).
 
-`trucksim-toolbox-linux check` prints the result in a terminal.
+`trucksim-toolbox-linux check` prints the result in a terminal, and `trucksim-toolbox-linux fuel` what is known about fuel prices.
 
 ## The window
 
@@ -81,4 +83,4 @@ Flatpak Steam keeps `/dev/shm` to itself. If the game runs but nothing is record
 ## Licence
 
 GPL-3.0, see `LICENSE`. The plugin in `plugin/` has its own licence. Details are in `THIRD-PARTY.txt`.
-The HashFS formats were learned from [TruckLib.HashFs](https://github.com/sk-zk/TruckLib.HashFs).
+The borders in `app/borders.json` are made from [Natural Earth](https://www.naturalearthdata.com) (public domain) with `tools/borders.py`. The HashFS formats were learned from [TruckLib.HashFs](https://github.com/sk-zk/TruckLib.HashFs).

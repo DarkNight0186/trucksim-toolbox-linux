@@ -7,7 +7,7 @@ g++ -std=c++17 -w -fsyntax-only -I../plugin/scs-telemetry/inc -I../plugin/scs_sd
 S=$HOME/.local/share/Steam; G="$S/steamapps/common/Euro Truck Simulator 2"; D="$HOME/.local/share/Euro Truck Simulator 2"
 mkdir -p "$G/bin/linux_x64" "$D/mod" "$D/profiles/4A6F" $HOME/.steam $S/config; ln -s $S $HOME/.steam/root
 g++ -std=c++17 -w -I../plugin/scs_sdk/include fakegame.cpp -ldl -o "$G/bin/linux_x64/eurotrucks2" || exit 1
-python3 $HERE/mods.py "$D" || exit 1
+python3 $HERE/mods.py "$D" "$G" || exit 1
 fail() { echo "FAILED: $1"; cat $T/log; kill $P 2>/dev/null; exit 1; }
 rm -f /dev/shm/TSGPS*
 $B setup || fail setup
@@ -21,6 +21,7 @@ has state "d['game']['key']=='ets2' and d['game']['data']" "the game was not not
 has logbook "d['jobs'][0]['status']=='open' and d['current']" "the job was not noticed"
 wait %2 2>/dev/null; sleep 6
 has logbook "len(d['jobs'])==1 and d['jobs'][0]['status']=='delivered' and d['jobs'][0]['revenue']==24800 and sum(c['amount'] for c in d['jobs'][0]['costs'])==592 and d['jobs'][0]['truck']=='Scania S' and d['jobs'][0]['cargo']=='Käse'" "the delivery is wrong"
+has logbook "len(d['stops'])==1 and 195 < d['stops'][0]['litres'] < 201 and d['stops'][0]['country']=='Germany' and d['stops'][0]['price']==1.709 and d['jobs'][0]['fuelPaid'] > 0" "the fuel stop is wrong"
 has logbook "0.8 < d['jobs'][0]['fuelUsed'] < 3 and 2 < d['jobs'][0]['fuelKm'] < 6" "the measured fuel is wrong"
 has state "'Volvo' in d['crashed']" "the crash was not noticed"
 has check "d['result']['level']=='likely' and 'Volvo' in d['result']['headline']" "the check is wrong"

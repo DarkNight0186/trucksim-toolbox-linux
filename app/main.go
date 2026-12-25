@@ -32,6 +32,7 @@ Usage: trucksim-toolbox-linux [command] [options]
     --page          no window: print the address of the page
     --port N        port of the page, reachable from this PC only (default 31388)
   check [ets2|ats]  check the last game session in the terminal
+  fuel              show what the game says about fuel prices and your spending
   setup [folder]    install the game plugin into every game found, or into the given game folder
   remove [folder]   remove the game plugin again
   version           print the version
@@ -47,6 +48,13 @@ func main() {
 		run(args)
 	case "check":
 		os.Exit(checkInTerminal(args))
+	case "fuel":
+		book, err := openLogbook(filepath.Join(dataDir(), "logbook.json"))
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		fmt.Print(fuelReport(book))
 	case "setup", "remove":
 		for _, a := range args {
 			full, _ := filepath.Abs(a)

@@ -40,6 +40,7 @@ func (r raw) i64(at int) int64  { return int64(binary.LittleEndian.Uint64(r[at:]
 func (r raw) f32(at int) float64 {
 	return float64(math.Float32frombits(r.u32(at)))
 }
+func (r raw) f64(at int) float64 { return math.Float64frombits(binary.LittleEndian.Uint64(r[at:])) }
 func (r raw) str(at, size int) string {
 	s := string(r[at : at+size])
 	if i := strings.IndexByte(s, 0); i >= 0 {
@@ -128,7 +129,7 @@ func readEvents(c cursor) (out []event, next cursor, missed bool) {
 			}
 			break
 		}
-		e := event{at: r.i64(8), gameTime: r.u32(16), kind: r.str(40, 32), values: map[string]string{}}
+		e := event{at: r.i64(8), gameTime: r.u32(16), x: r.f64(24), z: r.f64(32), kind: r.str(40, 32), values: map[string]string{}}
 		for i := range min(int(r.u32(4)), eventsAttributes) {
 			a := 72 + i*(64+48)
 			if name := r.str(a, 64); name != "" {
@@ -145,6 +146,7 @@ type recorder struct {
 	book *logbook
 	last telemetry
 	game string
+	fuel fuelWatch
 }
 
 // step runs once a second.
@@ -178,6 +180,7 @@ func (r *recorder) step() {
 	if t.active && !t.paused {
 		r.book.clock(t.time)
 	}
+	r.fuel.step(r.book, t)
 	r.measure(t)
 	r.last = t
 	r.book.save(len(events) > 0)

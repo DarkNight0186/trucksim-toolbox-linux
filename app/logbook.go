@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -49,8 +50,10 @@ type job struct {
 	Damage      float64 `json:"damage,omitempty"` // 0..1
 	Km          float64 `json:"km,omitempty"`
 	Minutes     int64   `json:"minutes,omitempty"`
-	FuelUsed    float64 `json:"fuelUsed,omitempty"` // litres measured while the program was running
-	FuelKm      float64 `json:"fuelKm,omitempty"`   // the distance over which that was measured
+	FuelUsed    float64 `json:"fuelUsed,omitempty"`   // litres measured while the program was running
+	FuelKm      float64 `json:"fuelKm,omitempty"`     // the distance over which that was measured
+	FuelPaid    float64 `json:"fuelPaid,omitempty"`   // what the measured fuel cost at the pump, as far as that is known
+	FuelPriced  float64 `json:"fuelPriced,omitempty"` // the litres of FuelUsed that FuelPaid covers
 	Costs       []cost  `json:"costs,omitempty"`
 	Note        string  `json:"note,omitempty"`
 }
@@ -66,22 +69,28 @@ type fuelPrices struct {
 }
 
 type logbookFile struct {
-	Version  int        `json:"version"`
-	Jobs     []*job     `json:"jobs"`
-	Loose    []cost     `json:"loose"` // costs without a job
-	Fuel     fuelPrices `json:"fuel"`
-	Cursor   cursor     `json:"cursor"`
-	Current  int64      `json:"current"`  // the job that is being driven, or 0
-	Ended    int64      `json:"ended"`    // the job whose configuration was cleared last; its result comes next
-	Reopened int64      `json:"reopened"` // a finished job that appeared again
-	WentBack bool       `json:"wentBack"` // the game clock went back since the last delivery
-	Resync   bool       `json:"resync"`   // the game was started again and may have loaded an older save
+	Version  int                `json:"version"`
+	Jobs     []*job             `json:"jobs"`
+	Loose    []cost             `json:"loose"` // costs without a job
+	Fuel     fuelPrices         `json:"fuel"`
+	Fixed    bool               `json:"fixed"` // use the user's price for all fuel
+	Stops    []*fuelStop        `json:"stops"`
+	Tank     map[string]float64 `json:"tank"`     // average price per litre of what is in the tank, for each game
+	Balances map[string]balance `json:"balances"` // the last save of each profile
+	Samples  []sample           `json:"samples"`  // how well balances could be explained
+	Cursor   cursor             `json:"cursor"`
+	Current  int64              `json:"current"`  // the job that is being driven, or 0
+	Ended    int64              `json:"ended"`    // the job whose configuration was cleared last; its result comes next
+	Reopened int64              `json:"reopened"` // a finished job that appeared again
+	WentBack bool               `json:"wentBack"` // the game clock went back since the last delivery
+	Resync   bool               `json:"resync"`   // the game was started again and may have loaded an older save
 }
 
 type event struct {
 	kind     string
 	at       int64
 	gameTime uint32
+	x, z     float64
 	values   map[string]string
 }
 
@@ -224,7 +233,8 @@ func (b *logbook) apply(game string, e event, truck string) {
 			}
 		}
 		if j.Km > 0 && j.FuelKm > j.Km*1.1 { // parts were driven twice after loading a save; the game only knows one of them
-			j.FuelUsed, j.FuelKm = j.FuelUsed*j.Km/j.FuelKm, j.Km
+			part := j.Km / j.FuelKm
+			j.FuelUsed, j.FuelPaid, j.FuelPriced, j.FuelKm = j.FuelUsed*part, j.FuelPaid*part, j.FuelPriced*part, j.Km
 		}
 		f.WentBack, f.Reopened = false, 0
 	case "job.cancelled", "car_job.cancelled", "bus_job.cancelled":
@@ -241,6 +251,8 @@ func (b *logbook) apply(game string, e event, truck string) {
 			detail = e.str("source.name") + " → " + e.str("target.name")
 		}
 		b.spend(game, cost{Kind: strings.TrimPrefix(e.kind, "player.use."), Amount: e.int("pay.amount"), Detail: detail}, e)
+	case "player.refuel":
+		b.refuelled(game, e)
 	case "clock.back":
 		b.wentBack(e)
 	default:
@@ -270,7 +282,8 @@ func (b *logbook) clock(gameTime uint32) {
 func (b *logbook) resync(gameTime uint32) {
 	f := &b.file
 	if j := b.find(f.Current); f.Resync && gameTime > 0 && j != nil {
-		j.Costs, f.Resync = before(j.Costs, gameTime), false
+		f.Resync = false
+		b.rewind(j, gameTime)
 		b.changed()
 	}
 }
@@ -338,7 +351,7 @@ func (b *logbook) begin(game, kind string, e event, truck string) {
 func (b *logbook) reopen(j *job, gameTime uint32) {
 	j.Status, j.EndedAt, j.EndTime, j.Revenue, j.Penalty, j.XP, j.Damage, j.Km, j.Minutes = "open", 0, 0, 0, 0, 0, 0, 0, 0
 	if gameTime > 0 {
-		j.Costs = before(j.Costs, gameTime)
+		b.rewind(j, gameTime)
 	}
 }
 
@@ -390,8 +403,14 @@ func (b *logbook) wentBack(e event) {
 	}
 	// A jump of more than two game days is most likely another profile, whose clock says nothing about this job.
 	if j := b.find(f.Current); j != nil && e.int("from")-int64(e.gameTime) <= 2*24*60 {
-		j.Costs = before(j.Costs, e.gameTime)
+		b.rewind(j, e.gameTime)
 	}
+}
+
+// rewind drops what an older save has not seen.
+func (b *logbook) rewind(j *job, gameTime uint32) {
+	j.Costs = before(j.Costs, gameTime)
+	b.file.Stops = slices.DeleteFunc(b.file.Stops, func(s *fuelStop) bool { return s.Job == j.ID && s.GameTime > gameTime })
 }
 
 // drive adds measured fuel and distance to the current job.
@@ -403,6 +422,10 @@ func (b *logbook) drive(litres, km float64, truck string) {
 		return
 	}
 	j.FuelUsed += litres
+	if price := b.file.Tank[j.Game]; price > 0 {
+		j.FuelPaid += litres * price
+		j.FuelPriced += litres
+	}
 	j.FuelKm += km
 	if j.Truck == "" {
 		j.Truck = truck
@@ -441,16 +464,17 @@ func (b *logbook) setNote(id int64, note string) bool {
 	return true
 }
 
-func (b *logbook) setFuel(p fuelPrices) {
+func (b *logbook) setFuel(p fuelPrices, fixed bool) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	b.file.Fuel = p
+	b.file.Fuel, b.file.Fixed = p, fixed
 	b.changed()
 }
 
 // ---- money ----
 
-// fuelCost is an estimate: the game does not report what a litre cost. The employer pays the fuel of a quick job.
+// fuelCost uses the price at the pumps where the fuel came from, and the user's own price for the rest.
+// The employer pays the fuel of a quick job.
 func (f *logbookFile) fuelCost(j *job) float64 {
 	if j.Market == "quick_job" {
 		return 0
@@ -459,7 +483,10 @@ func (f *logbookFile) fuelCost(j *job) float64 {
 	if j.Game == "ats" {
 		price = f.Fuel.ATS
 	}
-	return j.FuelUsed * price
+	if f.Fixed {
+		return j.FuelUsed * price
+	}
+	return j.FuelPaid + (j.FuelUsed-j.FuelPriced)*price
 }
 
 func (j *job) spent() (sum int64) {

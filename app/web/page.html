@@ -96,6 +96,7 @@ code{font:.92em ui-monospace,monospace}
     <p id="spent" class="soft" style="margin-top:.7rem"></p>
   </section>
   <section><h2 id="listTitle">Deliveries</h2><p id="empty" class="soft" hidden></p><div class="scroll" id="jobs" style="margin-top:.7rem"></div></section>
+  <section id="stopBox" hidden><h2>Fuel stops</h2><div class="scroll" id="stops" style="margin-top:.7rem"></div></section>
 </div>
 <div id="check" role="tabpanel" aria-labelledby="tab-check" hidden>
   <div class="bar"><select id="folder" aria-label="Game folder"></select><button id="again">Check again</button><button id="copy" class="push" hidden>Copy report</button></div>
@@ -112,8 +113,10 @@ code{font:.92em ui-monospace,monospace}
     <label class="bar"><input type="checkbox" id="background"> Start recording when I log in, without a window</label>
   </section>
   <section><h2>Fuel price</h2>
-    <p style="margin:.4rem 0 .8rem;max-width:46rem">The game does not say what you paid at the pump, so fuel costs are an estimate: litres used × your price. Fuel on quick jobs costs you nothing.</p>
-    <form id="fuel" class="bar"><label class="price">ETS2 <input id="fuelEts" inputmode="decimal"> € per litre</label><label class="price">ATS <input id="fuelAts" inputmode="decimal"> $ per gallon</label><button>Save</button></form>
+    <p style="margin:.4rem 0 .8rem;max-width:46rem">The game does not report what you pay at the pump. The program works it out: from the country where you filled up, and from your bank balance before and after. Fuel on quick jobs costs you nothing.</p>
+    <form id="fuel" style="display:grid;gap:.7rem"><select id="fuelMode" aria-label="How fuel is priced" style="justify-self:start"><option value="0">Use the price at the pump</option><option value="1">Always use my own price</option></select>
+    <div class="bar"><label class="price">ETS2 <input id="fuelEts" inputmode="decimal"> € per litre</label><label class="price">ATS <input id="fuelAts" inputmode="decimal"> $ per gallon</label></div>
+    <p class="soft" id="fuelHint"></p><div class="bar"><button>Save</button><button type="button" id="fuelReport">Copy fuel report</button></div></form>
   </section>
   <section><h2>About</h2><p class="soft" style="margin:.4rem 0 .8rem">Version <span id="version"></span>. Unofficial, not made by SCS Software. Everything stays on this PC.</p><button id="quit">Stop the program</button></section>
 </div>
@@ -121,7 +124,7 @@ code{font:.92em ui-monospace,monospace}
 <div id="note" role="status" hidden></div>
 <script>
 const $=id=>document.getElementById(id),names={ets2:"Euro Truck Simulator 2",ats:"American Truck Simulator"},GALLON=3.785411784,MILE=1.609344;
-let state=null,book={jobs:[],loose:[],fuel:{ets2:0,ats:0}},bookRevision=-1,checks=-1,result=null,openJob=0,pickedGame="",asked=false,noteTimer;
+let state=null,book={jobs:[],loose:[],stops:[],fuel:{ets2:0,ats:0}},bookRevision=-1,checks=-1,result=null,openJob=0,pickedGame="",asked=false,noteTimer;
 // el("p.soft","text",child,…): every text goes in as text, never as HTML.
 function el(spec,...kids){const [tag,...cls]=spec.split("."),n=document.createElement(tag);if(cls.length)n.className=cls.join(" ");
   for(const k of kids.flat())if(k!=null&&k!==false)n.append(k);return n}
@@ -130,6 +133,7 @@ const nf=(v,d=0)=>v.toLocaleString(undefined,{maximumFractionDigits:d,minimumFra
 const money=(v,g)=>v.toLocaleString(undefined,{style:"currency",currency:g==="ats"?"USD":"EUR",maximumFractionDigits:0});
 const dist=(km,g)=>g==="ats"?nf(km/MILE)+" mi":nf(km)+" km";
 const fuelText=(l,g)=>g==="ats"?nf(l/GALLON,1)+" gal":nf(l,1)+" l";
+const pump=(p,g)=>g==="ats"?"$"+(p*GALLON).toFixed(2)+"/gal":"€"+p.toFixed(3)+"/l";
 const weight=(kg,g)=>g==="ats"?nf(kg*2.20462262)+" lb":nf(kg/1000,1)+" t";
 const when=ms=>new Date(ms).toLocaleString(undefined,{dateStyle:"medium",timeStyle:"short"});
 const span=m=>m>=60?Math.floor(m/60)+" h "+(m%60?m%60+" min":""):m+" min";
@@ -146,7 +150,7 @@ async function post(path,body){try{show(await api("POST",path,body))}catch{$("lo
 async function poll(){try{show(await api("GET","state"));$("lost").hidden=true}catch{$("lost").hidden=false}}
 
 // ---- money ----
-const fuelCost=j=>j.market==="quick_job"?0:(j.fuelUsed||0)*book.fuel[j.game];
+const fuelCost=j=>j.market==="quick_job"?0:book.fixed?(j.fuelUsed||0)*book.fuel[j.game]:(j.fuelPaid||0)+((j.fuelUsed||0)-(j.fuelPriced||0))*book.fuel[j.game];
 const spent=j=>(j.costs||[]).reduce((s,c)=>s+c.amount,0);
 const profit=j=>j.revenue-(j.penalty||0)-spent(j)-fuelCost(j);
 
@@ -177,7 +181,7 @@ function show(s){
   $("flatpak").hidden=!s.installs.some(i=>i.flatpak);
   draw("folder",s.folders.map(f=>f.path),()=>s.folders.map(f=>{const several=s.folders.filter(x=>x.key===f.key).length>1,o=el("option",names[f.key]+(several?" ("+f.kind+")":""));o.value=f.path;return o}));
   $("folder").hidden=s.folders.length<2;$("again").disabled=s.checking||!s.folders.length;$("again").textContent=s.checking?"Checking…":"Check again";
-  if(s.revision!==bookRevision){bookRevision=s.revision;api("GET","logbook").then(b=>{book={...b,jobs:b.jobs||[],loose:b.loose||[]};drawBook()}).catch(()=>bookRevision=-1)}
+  if(s.revision!==bookRevision){bookRevision=s.revision;api("GET","logbook").then(b=>{book={...b,jobs:b.jobs||[],loose:b.loose||[],stops:b.stops||[]};drawBook()}).catch(()=>bookRevision=-1)}
   if(s.checks!==checks){checks=s.checks;if(checks)api("GET","check").then(c=>{result=c.result;drawCheck()}).catch(()=>checks=-1)}
   if(!result)draw("checkOut",[s.checking,s.folders.length],()=>[el("section",el("p.soft",s.checking?"Reading the log and your mods…":s.folders.length?"Press Check again to look at the last session.":"No game log found. Start the game once, then come back."))]);
 }
@@ -189,6 +193,7 @@ function drawBook(){
   if(!games.includes(pickedGame))pickedGame=book.jobs.at(-1)?.game||games[0]||"ets2";
   $("gamePick").hidden=games.length<2;$("gamePick").value=pickedGame;
   const g=pickedGame,days=+$("period").value,since=days?Date.now()-days*864e5:0,q=$("find").value.trim().toLowerCase();
+  if(!$("fuel").contains(document.activeElement)){$("fuelMode").value=book.fixed?1:0;fuelHint()}
   if(document.activeElement!==$("fuelEts"))$("fuelEts").value=book.fuel.ets2.toFixed(2);
   if(document.activeElement!==$("fuelAts"))$("fuelAts").value=(book.fuel.ats*GALLON).toFixed(2);
   const jobs=book.jobs.filter(j=>j.game===g&&(j.endedAt||j.startedAt)>=since&&(!q||[j.cargo,j.from,j.to,j.fromCompany,j.toCompany,j.truck,j.note].join(" ").toLowerCase().includes(q)));
@@ -199,8 +204,13 @@ function drawBook(){
   const fuel=done.reduce((s,j)=>s+fuelCost(j),0),fees=done.reduce((s,j)=>s+(j.penalty||0),0),income=done.reduce((s,j)=>s+j.revenue,0);
   const costs=by.toll+by.fine+by.ferry+by.train+fuel+fees;
   $("figures").replaceChildren(figure("Profit",money(income-costs,g),"lead"),figure("Earned",money(income,g)),figure("Costs",money(costs,g)),figure("Deliveries",nf(delivered.length)),figure("Distance",dist(delivered.reduce((s,j)=>s+(j.km||0),0),g)));
-  const parts=[...Object.entries(by).map(([k,v])=>[kinds[k][1],v]),["Fuel (estimate)",fuel],["Cancelled jobs",fees]].filter(p=>p[1]>0);
+  const parts=[...Object.entries(by).map(([k,v])=>[kinds[k][1],v]),["Fuel",fuel],["Cancelled jobs",fees]].filter(p=>p[1]>0);
   $("spent").textContent=parts.map(p=>p[0]+" "+money(p[1],g)).join(" · ");$("spent").hidden=!parts.length;
+  const stops=book.stops.filter(x=>x.game===g&&x.at>=since&&x.how);
+  $("stopBox").hidden=!stops.length||!!q;
+  if(stops.length)$("stops").replaceChildren(el("table",el("thead",el("tr",el("th","Where"),el("th.wide","When"),el("th.num","Amount"),el("th.num.wide","Price"),el("th.num","Paid"))),el("tbody",[...stops].reverse().slice(0,50).map(x=>el("tr",
+    el("td",x.country||"Unknown country",el("small",{country:"Price of the country",balance:"Confirmed by your bank balance",set:"Your own price: no country price found",free:"Quick job, paid by the company"}[x.how])),el("td.wide",when(x.at)),el("td.num",fuelText(x.litres,g)),
+    el("td.num.wide",x.how==="free"?"–":pump(x.price,g)),el("td.num",money(x.how==="free"?0:x.price*x.litres,g)))))));
   const now=book.jobs.find(j=>j.id===book.current);
   $("now").hidden=!now;
   if(now){const left=(now.plannedKm||0)-(now.fuelKm||0);
@@ -229,7 +239,7 @@ function details(j){
     fact("Started",when(j.startedAt)),fact("Finished",j.endedAt?when(j.endedAt):""),fact("Time in the game",j.minutes?span(j.minutes):""),fact("Offered",j.income?money(j.income,g):""),fact("Experience",j.xp?nf(j.xp)+" XP":""),
     fact("Cargo damage",j.status==="delivered"?nf(j.damage*100||0,1)+" %":""),fact("Fuel used",measured));
   const costs=[...(j.costs||[]).map(c=>[words(kinds[c.kind][0])+(c.detail?": "+(c.kind==="fine"?words(c.detail).toLowerCase():c.detail):""),c.amount])];
-  if(fuelCost(j))costs.push(["Fuel (estimate)",fuelCost(j)]);if(j.penalty)costs.push(["Cancellation fee",j.penalty]);
+  if(fuelCost(j))costs.push(["Fuel",fuelCost(j)]);if(j.penalty)costs.push(["Cancellation fee",j.penalty]);
   const text=el("textarea");text.rows=2;text.value=j.note||"";text.maxLength=2000;text.placeholder="Add a note…";text.setAttribute("aria-label","Note");text.onchange=()=>{j.note=text.value;post("note?id="+j.id,{note:text.value})};
   const del=btn("Delete this job",()=>{if(del.dataset.sure){openJob=0;post("delete?id="+j.id)}else{del.dataset.sure=1;del.textContent="Press again to delete";setTimeout(()=>{delete del.dataset.sure;del.textContent="Delete this job"},4000)}});
   const td=el("td",facts,costs.length>0&&el("ul.costs",costs.map(c=>el("li",el("span",c[0]),el("span",money(c[1],g))))),text,el("div.bar",del));td.colSpan=6;td.lastChild.style.marginTop=".7rem";
@@ -258,14 +268,18 @@ function report(){const r=result,l=["TruckSim Toolbox "+state.version+", mod che
   if(r.findings.length)l.push("","Messages:",...r.findings.flatMap(f=>["- "+f.title+" ("+f.count+"×)",...f.lines.slice(-5).map(x=>"    "+x)]));
   if(r.mods.length)l.push("","Active mods, highest priority first:",...r.mods.map((m,i)=>(i+1)+". "+(m.name||m.package)+(m.version?" "+m.version:"")+(m.outdated?" [made for "+m.madeFor.join(", ")+"]":"")+(m.problem?" ["+m.problem+"]":"")));
   l.push("","Last lines:",...r.lastLines);return short(l.join("\n"))}
-$("copy").onclick=async()=>{const t=report();try{await navigator.clipboard.writeText(t)}catch{const a=el("textarea");a.value=t;document.body.append(a);a.select();document.execCommand("copy");a.remove()}note("Report copied. You can paste it into a forum post.")};
+async function copy(t){try{await navigator.clipboard.writeText(t)}catch{const a=el("textarea");a.value=t;document.body.append(a);a.select();document.execCommand("copy");a.remove()}}
+$("copy").onclick=async()=>{await copy(report());note("Report copied. You can paste it into a forum post.")};
 $("again").onclick=()=>{asked=true;post("check?folder="+encodeURIComponent($("folder").value))};$("folder").onchange=()=>$("again").click();
 
 // ---- setup ----
 $("install").onclick=()=>post("setup");$("search").onclick=()=>post("search");$("quit").onclick=()=>post("quit");
 $("add").onsubmit=e=>{e.preventDefault();post("addgame?path="+encodeURIComponent($("path").value))};
 $("background").onchange=e=>post("background?on="+(e.target.checked?1:0));
-$("fuel").onsubmit=e=>{e.preventDefault();const v=id=>parseFloat($(id).value.replace(",","."));post("fuel?ets2="+v("fuelEts")+"&ats="+v("fuelAts")/GALLON).then(()=>{if(!state.note)note("Fuel prices saved.")})};
+function fuelHint(){$("fuelHint").textContent=$("fuelMode").value==="1"?"This price counts for all fuel.":"Your own price only counts for fuel whose price is not known."}
+$("fuelMode").onchange=fuelHint;
+$("fuel").onsubmit=e=>{e.preventDefault();const v=id=>parseFloat($(id).value.replace(",","."));post("fuel?ets2="+v("fuelEts")+"&ats="+v("fuelAts")/GALLON+"&fixed="+$("fuelMode").value).then(()=>{if(!state.note)note("Fuel price saved.")})};
+$("fuelReport").onclick=async()=>{$("fuelReport").disabled=true;note("Reading the game's fuel prices…");try{const t=(await api("GET","fuelreport")).text;await copy(t);note("Fuel report copied. Paste it into the chat with Claude, or into a bug report.")}catch{note("The report could not be made.")}$("fuelReport").disabled=false};
 poll();setInterval(poll,2000);
 </script>
 </body>

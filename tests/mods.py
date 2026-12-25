@@ -1,4 +1,4 @@
-"""Makes a few mods, a profile and a log of a crashed session. mods.py <documents folder>"""
+"""Makes a few mods, a profile, a log of a crashed session and one of the game's own archives. mods.py <documents folder> <game folder>"""
 import sys, time, zipfile
 d = sys.argv[1]
 def mod(file, name, made, files, category="truck"):
@@ -9,6 +9,9 @@ def mod(file, name, made, files, category="truck"):
 mod("volvo_fh6", "Volvo FH6 by Example", ["1.61.*"], {"vehicle/truck/volvo_fh6/interior.pmd": "x", "def/vehicle/truck/volvo.fh6/data.sii": "x", "def/economy_data.sii": "a"})
 mod("real_economy", "Realistic Economy", [], {"def/economy_data.sii": "b", "def/police_data.sii": "b"}, "other")
 mod("city_map", "Lakeside Map", ["1.62.*"], {"def/city/lakeside.sii": "x", "map/europe/sec+0001+0001.base": "x", "def/police_data.sii": "c"}, "map")
+with zipfile.ZipFile(sys.argv[2] + "/def.scs", "w") as z:
+    for t, n, p in [("germany", "Germany", 1.709), ("poland", "Poland", 1.499)]:
+        z.writestr(f"def/country/{t}.sui", f'country_data : country.data.{t}\n{{\n\tname: "{n}"\n\tpos: (0, 0, 0)\n\tfuel_price: {p}\t# per litre\n}}\n')
 mods = [("city_map", "Lakeside Map"), ("volvo_fh6", "Volvo FH6 by Example"), ("real_economy", "Realistic Economy")]
 open(d + "/profiles/4A6F/profile.sii", "w").write("SiiNunit\n{\nuser_profile : _nameless.1 {\n active_mods: 3\n" + "".join(f' active_mods[{i}]: "{p}|{n}"\n' for i, (p, n) in enumerate(mods)) + "}\n\n}\n")
 t = time.time() + 5

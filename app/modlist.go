@@ -155,9 +155,8 @@ func workshopContent(dir, version string) (path string, made []string) {
 	return "", nil
 }
 
-// inspect finds the mod's file, opens it and reads its manifest. The caller closes content.
-func (m *mod) inspect(d documentFolder, version string) {
-	var made []string
+// locate finds the mod's file.
+func (m *mod) locate(d documentFolder, version string) (made []string) {
 	if m.Workshop != "" {
 		for _, l := range steamLibraries() {
 			if m.Path, made = workshopContent(filepath.Join(l, "steamapps/workshop/content", gameApps[d.key], m.Workshop), version); m.Path != "" {
@@ -167,6 +166,12 @@ func (m *mod) inspect(d documentFolder, version string) {
 	} else if plainName(m.Package) {
 		m.Path = modFile(filepath.Join(d.path, "mod"), m.Package)
 	}
+	return
+}
+
+// inspect opens the mod's file and reads its manifest. The caller closes content.
+func (m *mod) inspect(d documentFolder, version string) {
+	made := m.locate(d, version)
 	if m.Path == "" {
 		m.Problem = "missing"
 		return

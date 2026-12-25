@@ -83,7 +83,7 @@ func (p *program) get(command string) any {
 	case "logbook":
 		p.book.mu.Lock()
 		defer p.book.mu.Unlock()
-		b, err := json.Marshal(map[string]any{"revision": p.book.revision, "jobs": p.book.file.Jobs, "loose": p.book.file.Loose, "fuel": p.book.file.Fuel, "current": p.book.file.Current})
+		b, err := json.Marshal(map[string]any{"revision": p.book.revision, "jobs": p.book.file.Jobs, "loose": p.book.file.Loose, "fuel": p.book.file.Fuel, "fixed": p.book.file.Fixed, "stops": p.book.file.Stops, "current": p.book.file.Current})
 		if err != nil {
 			return nil
 		}
@@ -92,6 +92,8 @@ func (p *program) get(command string) any {
 		p.mu.Lock()
 		defer p.mu.Unlock()
 		return map[string]any{"checks": p.checks, "result": p.check}
+	case "fuelreport":
+		return map[string]any{"text": fuelReport(p.book)}
 	}
 	return nil
 }
@@ -165,7 +167,7 @@ func (p *program) post(command string, r *http.Request) any {
 		if err1 != nil || err2 != nil || !(a >= 0 && a <= 1000 && b >= 0 && b <= 1000) {
 			return note("Enter a price as a number, for example 1.50.")
 		}
-		p.book.setFuel(fuelPrices{a, b})
+		p.book.setFuel(fuelPrices{a, b}, q.Get("fixed") == "1")
 		p.book.save(true)
 	case "export":
 		file, err := p.export(q.Get("game"))
@@ -249,7 +251,7 @@ func exportCSV(f *logbookFile, gameKey string) []byte {
 	b.WriteString("\uFEFF") // so that spreadsheets read the umlauts
 	w := csv.NewWriter(&b)
 	w.Write([]string{"Game", "Status", "Started", "Finished", "Cargo", "Weight (t)", "From", "From company", "To", "To company", "Job type", "Truck", "Distance (km)", "Game time (min)",
-		"Offered", "Paid", "Cancellation fee", "Tolls", "Fines", "Ferries and trains", "Fuel used (l)", "Fuel cost (estimate)", "Profit", "XP", "Cargo damage (%)", "Note"})
+		"Offered", "Paid", "Cancellation fee", "Tolls", "Fines", "Ferries and trains", "Fuel used (l)", "Fuel cost", "Profit", "XP", "Cargo damage (%)", "Note"})
 	// A cell that starts like a formula would be run by a spreadsheet.
 	safe := func(s string) string {
 		if s != "" && strings.ContainsRune("=+-@\t\r", rune(s[0])) {
