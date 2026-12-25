@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" role="img" aria-label="Logbook with a road">
+<rect x="8" y="8" width="240" height="240" rx="54" fill="#1b2630"/>
+<path d="M66 46h112a18 18 0 0 1 18 18v128a18 18 0 0 1-18 18H66z" fill="#eef1f3"/>
+<path d="M66 46h14v164H66a10 10 0 0 1-10-10V56a10 10 0 0 1 10-10z" fill="#f2a73b"/>
+<path d="M112 210l18-122h22l18 122z" fill="#1b2630"/>
+<g fill="#f2a73b"><path d="M139 100h4l1 16h-6zM137 130h8l1 22h-10zM135 168h12l2 28h-16z"/></g>
+<rect x="104" y="64" width="74" height="10" rx="5" fill="#8b98a5"/>
+</svg>

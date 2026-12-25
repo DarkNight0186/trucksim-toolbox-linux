@@ -1,0 +1,272 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="icon" href="/logo.svg" type="image/svg+xml">
+<title>TruckSim Toolbox</title>
+<style>
+:root{color-scheme:light dark;--bg:#eef1f3;--panel:#fff;--ink:#1b2127;--soft:#566270;--line:#d5dce1;--accent:#8f5400;--on-accent:#fff;--good:#1c7a45;--bad:#b3261e;--off:#8a95a0;--wash:#f6f8f9}
+@media(prefers-color-scheme:dark){:root{--bg:#14181d;--panel:#1d2329;--ink:#e9edf1;--soft:#a2adb8;--line:#333c45;--accent:#f2a73b;--on-accent:#1b1305;--good:#5bc98a;--bad:#ff8a80;--off:#74808b;--wash:#232a31}}
+*{box-sizing:border-box}
+[hidden]{display:none!important}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.5 system-ui,sans-serif}
+h1,h2,h3,p{margin:0}
+h1{font-size:1.1rem}h2{font-size:1.05rem}h3{font-size:.95rem}
+header{display:flex;align-items:center;gap:.7rem;padding:.7rem 1.25rem;background:var(--panel);border-bottom:1px solid var(--line);flex-wrap:wrap}
+header img{width:2.1rem;height:2.1rem}
+nav{display:flex;gap:.25rem;margin-left:1rem}
+nav button{border-color:transparent}
+nav button[aria-selected=true]{background:var(--bg);border-color:var(--line)}
+#live{margin-left:auto;display:flex;align-items:center;gap:.5rem;color:var(--soft);font-size:.9rem}
+.dot{width:.6rem;height:.6rem;border-radius:50%;background:var(--off);flex:none}.dot.on{background:var(--good)}
+main{max-width:72rem;margin:0 auto;padding:1.25rem;display:grid;gap:1rem}
+section{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:1.1rem 1.25rem}
+[role=tabpanel]{display:grid;gap:1rem;min-width:0}
+.soft{color:var(--soft)}
+small{color:var(--soft);font-size:.86rem}
+button,select,input,textarea{font:inherit;color:inherit}
+button{font-weight:600;padding:.42rem .85rem;border-radius:7px;border:1px solid var(--line);background:transparent;cursor:pointer}
+button:hover{background:var(--wash)}
+button.main{background:var(--accent);border-color:var(--accent);color:var(--on-accent)}
+button:disabled{opacity:.6;cursor:default}
+:focus-visible{outline:3px solid var(--accent);outline-offset:2px}
+select,input,textarea{padding:.42rem .6rem;border:1px solid var(--line);border-radius:7px;background:var(--panel);min-width:0}
+textarea{width:100%;resize:vertical;display:block}
+.bar{display:flex;gap:.6rem;flex-wrap:wrap;align-items:center}
+.push{margin-left:auto}
+.figures{display:flex;flex-wrap:wrap;gap:.75rem 2.5rem;align-items:baseline}
+.figures div{display:grid}
+.figures b{font-size:1.3rem;font-variant-numeric:tabular-nums;font-weight:650}
+.figures .lead b{font-size:2rem;line-height:1.2}
+.loss{color:var(--bad)}
+.scroll{overflow-x:auto;margin:0 -1.25rem -1.1rem}
+table{border-collapse:collapse;width:100%}
+th{font-size:.84rem;color:var(--soft);font-weight:600;text-align:left}
+th,td{padding:.55rem .6rem;border-top:1px solid var(--line);vertical-align:top}
+th:first-child,td:first-child{padding-left:1.25rem}th:last-child,td:last-child{padding-right:1.25rem}
+.num{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
+tr.job{cursor:pointer}tr.job:hover{background:var(--wash)}
+td button.open{all:unset;cursor:pointer;font-weight:600}
+td button.open:focus-visible{outline:3px solid var(--accent);outline-offset:2px}
+td small{display:block}
+.detail td{background:var(--wash);border-top:0;padding-bottom:1rem}
+.facts{display:grid;grid-template-columns:repeat(auto-fit,minmax(12rem,1fr));gap:.6rem 1.5rem;margin-bottom:.9rem}
+.facts div{display:grid;overflow-wrap:anywhere}
+.costs{margin:0 0 .9rem;padding:0;list-style:none}.costs li{display:flex;gap:1rem;max-width:32rem}.costs li span:last-child{margin-left:auto;font-variant-numeric:tabular-nums}
+.verdict h2{font-size:1.5rem;line-height:1.25;margin-bottom:.4rem;overflow-wrap:anywhere}
+.verdict p{max-width:46rem}
+ol{margin:.9rem 0 0;padding-left:1.3rem;max-width:46rem}li+li{margin-top:.25rem}
+ul.plain{margin:.3rem 0 0;padding-left:1.1rem}
+.item{padding:.8rem 0;border-top:1px solid var(--line)}.item:first-of-type{border-top:0}
+section>h2+.item,section>h2+p{margin-top:.4rem}
+summary{cursor:pointer;font-weight:600}
+details[open]>summary{margin-bottom:.5rem}
+pre{margin:.5rem 0 0;padding:.7rem;background:var(--wash);border-radius:7px;font:.82rem/1.5 ui-monospace,monospace;white-space:pre-wrap;overflow-wrap:anywhere;max-height:22rem;overflow:auto}
+.tag{display:inline-block;font-size:.8rem;font-weight:600;padding:0 .45rem;border-radius:5px;border:1px solid var(--line);color:var(--soft);margin-left:.4rem;white-space:nowrap}
+.tag.bad{color:var(--bad);border-color:currentColor}
+.row{display:flex;gap:.75rem;align-items:center;padding:.6rem 0;border-top:1px solid var(--line)}.row:first-child{border-top:0}
+.row>span:nth-child(2){flex:1;min-width:0;overflow-wrap:anywhere}.row small{display:block}
+#note{position:fixed;left:50%;bottom:1.25rem;transform:translateX(-50%);background:var(--ink);color:var(--bg);padding:.6rem 1rem;border-radius:8px;max-width:min(40rem,calc(100vw - 2rem));overflow-wrap:anywhere;z-index:2}
+#lost,#crash{background:var(--accent);color:var(--on-accent);padding:.55rem 1.25rem;font-weight:600}
+#crash{display:flex;gap:1rem;align-items:center;flex-wrap:wrap}#crash button{border-color:currentColor}#crash button:hover{background:transparent;text-decoration:underline}
+label.price{display:flex;gap:.5rem;align-items:center}label.price input{width:6rem}
+code{font:.92em ui-monospace,monospace}
+@media(max-width:46rem){nav{margin-left:0;order:3;width:100%}.wide{display:none}main{padding:.75rem}}
+</style>
+</head>
+<body>
+<div id="lost" role="alert" hidden>The program has stopped. Start it again to continue.</div>
+<div id="crash" role="alert" hidden><span id="crashText"></span><button id="crashOpen">Show the check</button></div>
+<header><img src="/logo.svg" alt=""><h1>TruckSim Toolbox</h1>
+<nav role="tablist" aria-label="Pages"><button role="tab" id="tab-book" aria-controls="book" aria-selected="true">Logbook</button><button role="tab" id="tab-check" aria-controls="check" aria-selected="false" tabindex="-1">Mod check</button><button role="tab" id="tab-setup" aria-controls="setup" aria-selected="false" tabindex="-1">Setup</button></nav>
+<div id="live"><span class="dot"></span><span></span></div></header>
+<main>
+<div id="book" role="tabpanel" aria-labelledby="tab-book">
+  <section id="needSetup" hidden><h2>The recorder is not ready</h2><p id="needText" class="soft"></p><p style="margin-top:.7rem"><button class="main" id="goSetup">Open Setup</button></p></section>
+  <section id="now" hidden></section>
+  <section>
+    <div class="bar" style="margin-bottom:1rem">
+      <select id="gamePick" aria-label="Game" hidden><option value="ets2">Euro Truck Simulator 2</option><option value="ats">American Truck Simulator</option></select>
+      <select id="period" aria-label="Period"><option value="7">Last 7 days</option><option value="30" selected>Last 30 days</option><option value="365">Last 12 months</option><option value="0">Everything</option></select>
+      <input id="find" type="search" placeholder="City, cargo, truck…" aria-label="Search the deliveries">
+      <button id="export" class="push">Export as CSV</button>
+    </div>
+    <div class="figures" id="figures"></div>
+    <p id="spent" class="soft" style="margin-top:.7rem"></p>
+  </section>
+  <section><h2 id="listTitle">Deliveries</h2><p id="empty" class="soft" hidden></p><div class="scroll" id="jobs" style="margin-top:.7rem"></div></section>
+</div>
+<div id="check" role="tabpanel" aria-labelledby="tab-check" hidden>
+  <div class="bar"><select id="folder" aria-label="Game folder"></select><button id="again">Check again</button><button id="copy" class="push" hidden>Copy report</button></div>
+  <div id="checkOut" style="display:grid;gap:1rem;min-width:0"></div>
+</div>
+<div id="setup" role="tabpanel" aria-labelledby="tab-setup" hidden>
+  <section><h2>Games</h2><div id="installs"></div>
+    <p id="flatpak" class="soft" hidden>Steam runs as a Flatpak here. If the game runs but nothing is recorded, enter this in a terminal and restart Steam:<br><code>flatpak override --user --device=shm com.valvesoftware.Steam</code></p>
+    <div class="bar" style="margin-top:.8rem"><button class="main" id="install" hidden>Install the plugin</button><button id="search">Search for games</button></div>
+    <details style="margin-top:1rem"><summary>Enter a game folder yourself</summary><form id="add" class="bar"><input id="path" style="flex:1 1 20rem" aria-label="Game folder" placeholder="…/steamapps/common/Euro Truck Simulator 2" autocomplete="off" spellcheck="false"><button>Add</button></form></details>
+  </section>
+  <section><h2>Recording</h2>
+    <p style="margin:.4rem 0 .8rem;max-width:46rem">The logbook records while this program is open. Deliveries of the last game session are added even if you open it later, but the fuel you used can only be measured live.</p>
+    <label class="bar"><input type="checkbox" id="background"> Start recording when I log in, without a window</label>
+  </section>
+  <section><h2>Fuel price</h2>
+    <p style="margin:.4rem 0 .8rem;max-width:46rem">The game does not say what you paid at the pump, so fuel costs are an estimate: litres used × your price. Fuel on quick jobs costs you nothing.</p>
+    <form id="fuel" class="bar"><label class="price">ETS2 <input id="fuelEts" inputmode="decimal"> € per litre</label><label class="price">ATS <input id="fuelAts" inputmode="decimal"> $ per gallon</label><button>Save</button></form>
+  </section>
+  <section><h2>About</h2><p class="soft" style="margin:.4rem 0 .8rem">Version <span id="version"></span>. Unofficial, not made by SCS Software. Everything stays on this PC.</p><button id="quit">Stop the program</button></section>
+</div>
+</main>
+<div id="note" role="status" hidden></div>
+<script>
+const $=id=>document.getElementById(id),names={ets2:"Euro Truck Simulator 2",ats:"American Truck Simulator"},GALLON=3.785411784,MILE=1.609344;
+let state=null,book={jobs:[],loose:[],fuel:{ets2:0,ats:0}},bookRevision=-1,checks=-1,result=null,openJob=0,pickedGame="",asked=false,noteTimer;
+// el("p.soft","text",child,…): every text goes in as text, never as HTML.
+function el(spec,...kids){const [tag,...cls]=spec.split("."),n=document.createElement(tag);if(cls.length)n.className=cls.join(" ");
+  for(const k of kids.flat())if(k!=null&&k!==false)n.append(k);return n}
+function btn(text,run,cls){const b=el("button"+(cls?"."+cls:""),text);b.type="button";b.onclick=run;return b}
+const nf=(v,d=0)=>v.toLocaleString(undefined,{maximumFractionDigits:d,minimumFractionDigits:0});
+const money=(v,g)=>v.toLocaleString(undefined,{style:"currency",currency:g==="ats"?"USD":"EUR",maximumFractionDigits:0});
+const dist=(km,g)=>g==="ats"?nf(km/MILE)+" mi":nf(km)+" km";
+const fuelText=(l,g)=>g==="ats"?nf(l/GALLON,1)+" gal":nf(l,1)+" l";
+const weight=(kg,g)=>g==="ats"?nf(kg*2.20462262)+" lb":nf(kg/1000,1)+" t";
+const when=ms=>new Date(ms).toLocaleString(undefined,{dateStyle:"medium",timeStyle:"short"});
+const span=m=>m>=60?Math.floor(m/60)+" h "+(m%60?m%60+" min":""):m+" min";
+const words=s=>{s=(s||"").replace(/_/g," ");return s.charAt(0).toUpperCase()+s.slice(1)};
+const kinds={toll:["toll","Tolls"],fine:["fine","Fines"],ferry:["ferry","Ferries"],train:["train","Trains"]};
+const markets={quick_job:"Quick job",freight_market:"Freight market",cargo_market:"Cargo market",external_contracts:"World of Trucks contract",external_market:"World of Trucks market"};
+function note(t){$("note").textContent=t;$("note").hidden=!t;clearTimeout(noteTimer);noteTimer=setTimeout(()=>$("note").hidden=true,7000)}
+const list=a=>a.length<2?a.join(""):a.slice(0,-1).join(", ")+" and "+a.at(-1);
+
+async function api(method,path,body){
+  const r=await fetch("/api/"+path,{method,headers:{"X-Local":"1"},body:body?JSON.stringify(body):undefined});
+  if(!r.ok)throw new Error(r.status);return r.json()}
+async function post(path,body){try{show(await api("POST",path,body))}catch{$("lost").hidden=false}}
+async function poll(){try{show(await api("GET","state"));$("lost").hidden=true}catch{$("lost").hidden=false}}
+
+// ---- money ----
+const fuelCost=j=>j.market==="quick_job"?0:(j.fuelUsed||0)*book.fuel[j.game];
+const spent=j=>(j.costs||[]).reduce((s,c)=>s+c.amount,0);
+const profit=j=>j.revenue-(j.penalty||0)-spent(j)-fuelCost(j);
+
+// ---- shell ----
+const tabs=["book","check","setup"];
+function tab(name,focus){for(const t of tabs){const on=t===name;$(t).hidden=!on;$("tab-"+t).setAttribute("aria-selected",on);$("tab-"+t).tabIndex=on?0:-1;if(on&&focus)$("tab-"+t).focus()}
+  if(name==="check"){if(state?.crashed)post("seen");if(!asked&&state&&!state.checking&&!result&&state.folders.length){asked=true;post("check")}}}
+for(const t of tabs)$("tab-"+t).onclick=()=>tab(t);
+document.querySelector("nav").onkeydown=e=>{const d={ArrowRight:1,ArrowLeft:-1}[e.key];if(d){const i=tabs.findIndex(t=>!$(t).hidden);tab(tabs[(i+d+3)%3],true)}};
+$("goSetup").onclick=()=>tab("setup");$("crashOpen").onclick=()=>tab("check");
+
+const drawn={};
+function draw(id,key,make){const k=JSON.stringify(key);if(drawn[id]===k)return;drawn[id]=k;$(id).replaceChildren(...make().flat().filter(Boolean))}
+
+function show(s){
+  state=s;if(s.note)note(s.note);
+  const g=s.game,live=$("live").children;
+  live[0].classList.toggle("on",!!g?.data);
+  live[1].textContent=g?(g.data?names[g.key]+" · recording":names[g.key]+" · no data yet"):"No game running";
+  $("crash").hidden=!s.crashed||!$("check").hidden;$("crashText").textContent="Your game ended unexpectedly. "+s.crashed;
+  $("version").textContent=s.version;$("background").checked=s.background;
+  const missing=s.installs.filter(i=>!i.installed);
+  $("needSetup").hidden=!(g&&!g.data||!s.installs.length||s.installs.length===missing.length);
+  $("needText").textContent=!s.installs.length?(s.search.running?"Searching this PC for your games…":"No game was found on this PC yet."):s.installs.length===missing.length?"The game plugin that reports your deliveries is not installed yet.":"The game runs but sends no data. Accept the notice about SDK features in the game. If there was none, restart the game.";
+  draw("installs",[s.installs,s.search],()=>s.installs.length?s.installs.map(i=>el("div.row",el("span.dot"+(i.installed?".on":"")),el("span",names[i.key]+(i.proton?" (Proton)":" (native)"),el("small",(i.installed?"Plugin installed · ":"Plugin missing · ")+i.folder))))
+    :[el("div.row",el("span.dot"),el("span",s.search.running?"Searching for games…":"No game found",el("small",s.search.running?"This can take a minute or two.":"Is the game installed and its drive connected?")))]);
+  $("install").hidden=!missing.length;$("search").disabled=s.search.running;$("search").textContent=s.search.running?"Searching…":"Search for games";
+  $("flatpak").hidden=!s.installs.some(i=>i.flatpak);
+  draw("folder",s.folders.map(f=>f.path),()=>s.folders.map(f=>{const several=s.folders.filter(x=>x.key===f.key).length>1,o=el("option",names[f.key]+(several?" ("+f.kind+")":""));o.value=f.path;return o}));
+  $("folder").hidden=s.folders.length<2;$("again").disabled=s.checking||!s.folders.length;$("again").textContent=s.checking?"Checking…":"Check again";
+  if(s.revision!==bookRevision){bookRevision=s.revision;api("GET","logbook").then(b=>{book={...b,jobs:b.jobs||[],loose:b.loose||[]};drawBook()}).catch(()=>bookRevision=-1)}
+  if(s.checks!==checks){checks=s.checks;if(checks)api("GET","check").then(c=>{result=c.result;drawCheck()}).catch(()=>checks=-1)}
+  if(!result)draw("checkOut",[s.checking,s.folders.length],()=>[el("section",el("p.soft",s.checking?"Reading the log and your mods…":s.folders.length?"Press Check again to look at the last session.":"No game log found. Start the game once, then come back."))]);
+}
+
+// ---- logbook ----
+function figure(label,value,cls){return el("div"+(cls?"."+cls:""),el("small",label),el("b"+(cls==="lead"&&value.startsWith("-")?".loss":""),value))}
+function drawBook(){
+  const games=["ets2","ats"].filter(g=>book.jobs.some(j=>j.game===g)||book.loose.some(c=>c.game===g));
+  if(!games.includes(pickedGame))pickedGame=book.jobs.at(-1)?.game||games[0]||"ets2";
+  $("gamePick").hidden=games.length<2;$("gamePick").value=pickedGame;
+  const g=pickedGame,days=+$("period").value,since=days?Date.now()-days*864e5:0,q=$("find").value.trim().toLowerCase();
+  if(document.activeElement!==$("fuelEts"))$("fuelEts").value=book.fuel.ets2.toFixed(2);
+  if(document.activeElement!==$("fuelAts"))$("fuelAts").value=(book.fuel.ats*GALLON).toFixed(2);
+  const jobs=book.jobs.filter(j=>j.game===g&&(j.endedAt||j.startedAt)>=since&&(!q||[j.cargo,j.from,j.to,j.fromCompany,j.toCompany,j.truck,j.note].join(" ").toLowerCase().includes(q)));
+  const done=jobs.filter(j=>j.status!=="open"),delivered=done.filter(j=>j.status==="delivered");
+  const loose=q?[]:book.loose.filter(c=>c.game===g&&c.at>=since);
+  const by={toll:0,fine:0,ferry:0,train:0};
+  for(const c of [...done.flatMap(j=>j.costs||[]),...loose])by[c.kind]+=c.amount;
+  const fuel=done.reduce((s,j)=>s+fuelCost(j),0),fees=done.reduce((s,j)=>s+(j.penalty||0),0),income=done.reduce((s,j)=>s+j.revenue,0);
+  const costs=by.toll+by.fine+by.ferry+by.train+fuel+fees;
+  $("figures").replaceChildren(figure("Profit",money(income-costs,g),"lead"),figure("Earned",money(income,g)),figure("Costs",money(costs,g)),figure("Deliveries",nf(delivered.length)),figure("Distance",dist(delivered.reduce((s,j)=>s+(j.km||0),0),g)));
+  const parts=[...Object.entries(by).map(([k,v])=>[kinds[k][1],v]),["Fuel (estimate)",fuel],["Cancelled jobs",fees]].filter(p=>p[1]>0);
+  $("spent").textContent=parts.map(p=>p[0]+" "+money(p[1],g)).join(" · ");$("spent").hidden=!parts.length;
+  const now=book.jobs.find(j=>j.id===book.current);
+  $("now").hidden=!now;
+  if(now){const left=(now.plannedKm||0)-(now.fuelKm||0);
+    $("now").replaceChildren(el("small","Current job"),el("h2",(now.from||"?")+" → "+(now.to||"?")),el("p.soft",[now.cargo,now.mass?weight(now.mass,now.game):"",now.income?money(now.income,now.game)+" offered":"",now.plannedKm?dist(now.plannedKm,now.game)+" planned":"",
+      now.fuelKm>=1?dist(now.fuelKm,now.game)+" driven":"",spent(now)?money(spent(now),now.game)+" spent so far":""].filter(Boolean).join(" · ")))}
+  $("empty").hidden=jobs.length>0;$("jobs").hidden=!jobs.length;$("export").disabled=!book.jobs.length;
+  $("empty").textContent=book.jobs.some(j=>j.game===g)?"Nothing matches this period and search.":"No deliveries yet. Take a job in the game and it appears here by itself.";
+  if($("jobs").contains(document.activeElement)&&document.activeElement.matches("textarea"))return; // do not tear down a note that is being written
+  const focus=document.activeElement?.dataset?.job;
+  $("jobs").replaceChildren(el("table",el("thead",el("tr",el("th","Job"),el("th.wide","Finished"),el("th.num.wide","Distance"),el("th.num.wide","Earned"),el("th.num.wide","Costs"),el("th.num","Profit"))),
+    el("tbody",[...jobs].reverse().slice(0,500).flatMap(jobRow))));
+  if(jobs.length>500)$("jobs").append(el("p.soft","Showing the newest 500 of "+nf(jobs.length)+". The export has all of them."));
+  if(focus)$("jobs").querySelector(`[data-job="${focus}"]`)?.focus()}
+function jobRow(j){
+  const g=j.game,open=j.id===openJob,b=el("button.open",j.from||j.to?(j.from||"?")+" → "+(j.to||"?"):"Unknown route");
+  b.dataset.job=j.id;b.setAttribute("aria-expanded",open);
+  const p=profit(j),running=j.status==="open";
+  const r=el("tr.job",el("td",b,j.status==="cancelled"&&el("span.tag.bad","Cancelled"),running&&el("span.tag",j.id===book.current?"On the road":"Not finished"),el("small",[j.cargo||"The start was not recorded",j.truck].filter(Boolean).join(" · "))),
+    el("td.wide",j.endedAt?when(j.endedAt):"–"),el("td.num.wide",j.km?dist(j.km,g):"–"),el("td.num.wide",running?"–":money(j.revenue,g)),el("td.num.wide",money(spent(j)+fuelCost(j)+(j.penalty||0),g)),el("td.num"+(p<0&&!running?".loss":""),running?"–":money(p,g)));
+  r.onclick=()=>{openJob=open?0:j.id;drawBook()};
+  return open?[r,details(j)]:[r]}
+function details(j){
+  const g=j.game,fact=(k,v)=>v&&el("div",el("small",k),el("span",v));
+  const measured=j.fuelUsed?fuelText(j.fuelUsed,g)+(j.km&&j.fuelKm<j.km*.9?", measured over "+dist(j.fuelKm,g)+" only":""):"";
+  const facts=el("div.facts",fact("From",[j.fromCompany,j.from].filter(Boolean).join(", ")),fact("To",[j.toCompany,j.to].filter(Boolean).join(", ")),fact("Weight",j.mass?weight(j.mass,g):""),fact("Job type",markets[j.market]||words(j.market)),
+    fact("Started",when(j.startedAt)),fact("Finished",j.endedAt?when(j.endedAt):""),fact("Time in the game",j.minutes?span(j.minutes):""),fact("Offered",j.income?money(j.income,g):""),fact("Experience",j.xp?nf(j.xp)+" XP":""),
+    fact("Cargo damage",j.status==="delivered"?nf(j.damage*100||0,1)+" %":""),fact("Fuel used",measured));
+  const costs=[...(j.costs||[]).map(c=>[words(kinds[c.kind][0])+(c.detail?": "+(c.kind==="fine"?words(c.detail).toLowerCase():c.detail):""),c.amount])];
+  if(fuelCost(j))costs.push(["Fuel (estimate)",fuelCost(j)]);if(j.penalty)costs.push(["Cancellation fee",j.penalty]);
+  const text=el("textarea");text.rows=2;text.value=j.note||"";text.maxLength=2000;text.placeholder="Add a note…";text.setAttribute("aria-label","Note");text.onchange=()=>{j.note=text.value;post("note?id="+j.id,{note:text.value})};
+  const del=btn("Delete this job",()=>{if(del.dataset.sure){openJob=0;post("delete?id="+j.id)}else{del.dataset.sure=1;del.textContent="Press again to delete";setTimeout(()=>{delete del.dataset.sure;del.textContent="Delete this job"},4000)}});
+  const td=el("td",facts,costs.length>0&&el("ul.costs",costs.map(c=>el("li",el("span",c[0]),el("span",money(c[1],g))))),text,el("div.bar",del));td.colSpan=6;td.lastChild.style.marginTop=".7rem";
+  return el("tr.detail",td)}
+$("gamePick").onchange=e=>{pickedGame=e.target.value;drawBook()};$("period").onchange=drawBook;$("find").oninput=drawBook;
+$("export").onclick=()=>post("export?game="+pickedGame);
+
+// ---- mod check ----
+const short=t=>state?.home?t.replaceAll(state.home,"~"):t;
+function drawCheck(){
+  const r=result;$("copy").hidden=!r;if(!r)return;
+  if([...$("folder").options].some(o=>o.value===r.folder))$("folder").value=r.folder;
+  const out=[],played=r.logAt?names[r.game]+(r.version?" "+r.version:"")+", session of "+when(r.logAt)+(r.profile?", profile "+r.profile:""):names[r.game];
+  out.push(el("section.verdict",el("small",played),el("h2",r.headline),el("p",r.text),r.steps.length>0&&el("ol",r.steps.map(s=>el("li",s))),r.notes.map(n=>{const p=el("p.soft",n);p.style.marginTop=".7rem";return p})));
+  if(r.suspects.length)out.push(el("section",el("h2",r.outcome==="closed"||r.outcome==="running"?"Mods worth a look":"Why these mods"),r.suspects.map(s=>el("div.item",el("h3",s.name),el("ul.plain",s.reasons.map(x=>el("li",words(x))))))));
+  if(r.findings.length)out.push(el("section",el("h2","What the log says"),r.findings.map(f=>el("div.item",el("h3",f.title,el("span.tag",nf(f.count)+"×"),f.atEnd&&el("span.tag.bad","Right before the end")),el("p",f.explain+" "+f.fix),f.mods.length>0&&el("p.soft","Mods: "+list(f.mods)),el("details",el("summary","Messages"),el("pre",short(f.lines.join("\n"))))))));
+  if(r.conflicts.length||r.everyone){out.push(el("section",el("h2","Mods that change the same files"),el("p.soft","This is often intended. The mod higher in the list wins, and the other one's version of the file is not used."+(r.everyone?" "+nf(r.everyone)+" files that more than eight mods change are left out.":"")),
+    r.conflicts.slice(0,60).map(c=>el("details.item",el("summary",c.winner+" overrides "+c.loser,el("span.tag",nf(c.count)+(c.count===1?" file":" files"))),el("pre",c.files.join("\n")+(c.count>c.files.length?"\n… and "+nf(c.count-c.files.length)+" more":""))))))}
+  if(r.mods.length){const t=el("div.scroll",el("table",el("thead",el("tr",el("th","Mod, highest priority first"),el("th.wide","Version"),el("th.wide","Made for"))),el("tbody",r.mods.map(m=>el("tr",el("td",m.name||m.package,
+    m.problem==="missing"&&el("span.tag.bad","Not on this PC"),m.problem==="unreadable"&&el("span.tag.bad","Not readable"),m.outdated&&el("span.tag.bad","Other game version"),el("small",[m.author,m.workshop?"Workshop "+m.workshop:m.package,m.hidden?"some file names are hidden":""].filter(Boolean).join(" · "))),el("td.wide",m.version||"–"),el("td.wide",(m.madeFor||[]).join(", ")||"Not stated"))))));
+    t.style.marginTop=".7rem";out.push(el("section",el("h2",nf(r.mods.length)+(r.mods.length===1?" active mod":" active mods")),t))}
+  if(r.lastLines.length)out.push(el("section",el("details",el("summary","The last lines of the log"),el("pre",short(r.lastLines.join("\n"))))));
+  drawn.checkOut="";$("checkOut").replaceChildren(...out)}
+function report(){const r=result,l=["TruckSim Toolbox "+state.version+", mod check",names[r.game]+" "+r.version+" ("+r.kind+" on Linux)","",r.headline,r.text];
+  if(r.suspects.length)l.push("","Mods the evidence points to:",...r.suspects.flatMap(s=>["- "+s.name,...s.reasons.map(x=>"    "+x)]));
+  if(r.findings.length)l.push("","Messages:",...r.findings.flatMap(f=>["- "+f.title+" ("+f.count+"×)",...f.lines.slice(-5).map(x=>"    "+x)]));
+  if(r.mods.length)l.push("","Active mods, highest priority first:",...r.mods.map((m,i)=>(i+1)+". "+(m.name||m.package)+(m.version?" "+m.version:"")+(m.outdated?" [made for "+m.madeFor.join(", ")+"]":"")+(m.problem?" ["+m.problem+"]":"")));
+  l.push("","Last lines:",...r.lastLines);return short(l.join("\n"))}
+$("copy").onclick=async()=>{const t=report();try{await navigator.clipboard.writeText(t)}catch{const a=el("textarea");a.value=t;document.body.append(a);a.select();document.execCommand("copy");a.remove()}note("Report copied. You can paste it into a forum post.")};
+$("again").onclick=()=>{asked=true;post("check?folder="+encodeURIComponent($("folder").value))};$("folder").onchange=()=>$("again").click();
+
+// ---- setup ----
+$("install").onclick=()=>post("setup");$("search").onclick=()=>post("search");$("quit").onclick=()=>post("quit");
+$("add").onsubmit=e=>{e.preventDefault();post("addgame?path="+encodeURIComponent($("path").value))};
+$("background").onchange=e=>post("background?on="+(e.target.checked?1:0));
+$("fuel").onsubmit=e=>{e.preventDefault();const v=id=>parseFloat($(id).value.replace(",","."));post("fuel?ets2="+v("fuelEts")+"&ats="+v("fuelAts")/GALLON).then(()=>{if(!state.note)note("Fuel prices saved.")})};
+poll();setInterval(poll,2000);
+</script>
+</body>
+</html>
