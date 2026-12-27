@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"runtime/debug"
 	"sync"
 	"sync/atomic"
 	"syscall"
@@ -141,11 +142,13 @@ func run(args []string) {
 			return
 		}
 		fmt.Fprintf(os.Stderr, "Cannot use port %d: %v\n", *port, err)
+		notify(appName+" cannot start", fmt.Sprintf("Another program uses port %d.", *port))
 		os.Exit(1)
 	}
 	book, err := openLogbook(filepath.Join(dataDir(), "logbook.json"))
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "Cannot open the logbook:", err)
+		notify(appName+" cannot start", "The logbook cannot be opened: "+err.Error())
 		os.Exit(1)
 	}
 	p := &program{book: book, search: &gameSearch{}, pageOnly: *pageOnly}
@@ -171,10 +174,13 @@ func run(args []string) {
 	if !*background && !*pageOnly {
 		p.window.show(token)
 	}
-	r := &recorder{book: book}
-	for {
-		r.step()
-		time.Sleep(time.Second)
+	for r := (&recorder{book: book}); ; {
+		r.safeStep()
+		if game.running() {
+			time.Sleep(time.Second)
+		} else {
+			time.Sleep(3 * time.Second) // the plugin keeps the last events for us
+		}
 	}
 }
 
@@ -216,7 +222,7 @@ func (p *program) watch() {
 	last := game.info()
 	for ; ; time.Sleep(time.Second) {
 		now := game.info()
-		if last != nil && now == nil {
+		if last != nil && (now == nil || now.pid != last.pid) {
 			time.Sleep(3 * time.Second) // the crash report is written while the game goes down
 			p.afterGame(last)
 		}
@@ -231,11 +237,18 @@ func (p *program) watch() {
 func (p *program) afterGame(g *gameInfo) {
 	path := filepath.Join(g.home, gameFolders[g.key])
 	for _, d := range documentFolders() {
-		if d.path != path {
+		if !sameFile(d.path, path) {
 			continue
 		}
-		log, err := readGameLog(filepath.Join(path, "game.log.txt"))
-		if err != nil || outcome(d, log, filepath.Join(path, "game.log.txt")) == "closed" {
+		logPath := filepath.Join(d.path, "game.log.txt")
+		if s, err := os.Stat(logPath); err != nil || s.ModTime().Before(g.started.Add(-2*time.Second)) {
+			return // this session wrote no log here
+		}
+		log, err := readGameLog(logPath)
+		if err != nil {
+			return
+		}
+		if o := outcome(d, log, logPath); o != "crashed" && o != "stopped" {
 			return
 		}
 		r := p.runCheck(d)
@@ -251,14 +264,25 @@ func (p *program) afterGame(g *gameInfo) {
 
 // runCheck runs one check at a time; it returns nil when one is running already.
 func (p *program) runCheck(d documentFolder) *checkResult {
-	p.mu.Lock()
-	if p.checking {
-		p.mu.Unlock()
+	if !p.beginCheck() {
 		return nil
 	}
+	return p.finishCheck(d)
+}
+
+func (p *program) beginCheck() bool {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.checking {
+		return false
+	}
 	p.checking = true
-	p.mu.Unlock()
+	return true
+}
+
+func (p *program) finishCheck(d documentFolder) *checkResult {
 	r := safeCheck(d)
+	debug.FreeOSMemory() // large mods can need hundreds of megabytes for a moment
 	p.mu.Lock()
 	p.check, p.checking = r, false
 	p.checks++
@@ -277,6 +301,12 @@ func safeCheck(d documentFolder) (r *checkResult) {
 		}
 	}()
 	return runCheck(d)
+}
+
+func sameFile(a, b string) bool {
+	x, err1 := os.Stat(a)
+	y, err2 := os.Stat(b)
+	return err1 == nil && err2 == nil && os.SameFile(x, y)
 }
 
 func notify(title, text string) {

@@ -49,6 +49,7 @@ Start **TruckSim Toolbox**, start the game, accept the notice about SDK features
   position and reads its price from the game's files and from your active mods. When the game saves, it compares your bank balance with
   the save before: if the money that is gone fits the price of that country or of a close neighbour, that is what you paid. If neither
   is known, the price from the Setup page counts. Fuel can only be measured while the program runs, and quick jobs cost you none.
+- Tolls, fines and ferries without a job are listed separately. You can delete single entries.
 - When you load an older save, a delivery that it has not seen yet goes back to "on the road", so nothing counts twice.
 - Bus jobs are recorded, but their route may be missing.
 

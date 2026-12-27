@@ -1,9 +1,11 @@
 package main
 
 import (
+	"math"
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 )
 
 func ev(kind string, at int64, gt uint32, kv ...string) event {
@@ -140,7 +142,7 @@ func TestOlderSaveAfterRestart(t *testing.T) {
 	play(start(1000, 1500, "25000"), ev("player.tollgate.paid", 1200, 1600, "pay.amount", "42"), ev("player.tollgate.paid", 1300, 1700, "pay.amount", "50"))
 	b.newSession()
 	play(start(5000, 0, "25000"))
-	b.clock(1650)
+	b.clock("ets2", 1650)
 	play(ev("player.tollgate.paid", 5300, 1700, "pay.amount", "50"))
 	if len(b.file.Jobs) != 1 || b.file.Jobs[0].spent() != 92 {
 		t.Errorf("a toll counts twice: %+v", b.file.Jobs[0])
@@ -159,8 +161,79 @@ func TestOlderSaveAfterRestart(t *testing.T) {
 	play(start(9000, 5000, "700"), ev("player.tollgate.paid", 9100, 5100, "pay.amount", "42"))
 	b.newSession()
 	play(ev("config.job", 9200, 0), start(9300, 100, "800"))
-	b.clock(110)
+	b.clock("ets2", 110)
 	if b.file.Jobs[1].spent() != 42 || len(b.file.Jobs) != 3 {
 		t.Error("another profile changed an open job")
+	}
+}
+
+// A value that is no number must never keep the logbook from being saved.
+func TestBadNumbers(t *testing.T) {
+	b := testBook(t)
+	b.apply("ets2", start(1000, 1500, "25000"), "")
+	r := &recorder{book: b, last: telemetry{active: true, game: "ets2", fuel: 100, odometer: 5}}
+	r.measure(telemetry{active: true, game: "ets2", fuel: finite(math.NaN()), odometer: 6})
+	b.apply("ets2", ev("job.delivered", 0, 1600, "revenue", "5", "cargo.damage", "nan", "distance.km", "inf"), "")
+	b.save(true)
+	if b.problem != "" || b.file.Jobs[0].EndedAt == 0 {
+		t.Error(b.problem, b.file.Jobs[0])
+	}
+	// A disk problem is reported, and saving goes on once it is gone.
+	b.path = "/proc/nowhere/logbook.json"
+	b.changed()
+	b.save(true)
+	if b.problem == "" || !b.dirty {
+		t.Error("a failed save went unnoticed")
+	}
+	b.path = filepath.Join(t.TempDir(), "logbook.json")
+	b.save(true)
+	if b.problem != "" || b.dirty {
+		t.Error(b.problem)
+	}
+}
+
+func TestCostsWithoutJobAfterOlderSave(t *testing.T) {
+	now := time.Now().UnixMilli()
+	b := testBook(t)
+	toll := func(at int64, gt uint32) { b.apply("ets2", ev("player.tollgate.paid", at, gt, "pay.amount", "42"), "") }
+	toll(now, 1600)
+	toll(now, 1700)
+	b.apply("ets2", ev("clock.back", now, 1650, "from", "1750"), "")
+	if len(b.file.Loose) != 1 {
+		t.Error(b.file.Loose)
+	}
+	toll(now, 1700)
+	b.clock("ets2", 1800)
+	b.newSession() // after a crash there is no message about the clock
+	b.clock("ets2", 1650)
+	if len(b.file.Loose) != 1 {
+		t.Error(b.file.Loose)
+	}
+	b.newSession()
+	b.clock("ets2", 90000) // another profile
+	b.newSession()
+	b.clock("ets2", 1000)
+	if len(b.file.Loose) != 1 {
+		t.Error("another profile changed the costs")
+	}
+	if b.removeLoose(now, "fine", 42) || !b.removeLoose(now, "toll", 42) || len(b.file.Loose) != 0 {
+		t.Error("delete")
+	}
+}
+
+func TestStrangeFiles(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "logbook.json")
+	os.WriteFile(p, []byte(`{"version":9,"jobs":[null,{"id":5}],"stops":[null],"current":7,"new":1}`), 0600)
+	b, err := openLogbook(p)
+	if err != nil || len(b.file.Jobs) != 1 || b.file.Current != 0 {
+		t.Fatal(err, b)
+	}
+	if kept, _ := os.ReadFile(p + ".version-9"); len(kept) == 0 {
+		t.Error("the file of a newer version was not kept")
+	}
+	os.WriteFile(p, []byte("{"), 0600)
+	os.WriteFile(p+".bak", []byte(`{"jobs":[{"id":5}],"loose":3}`), 0600)
+	if b, err := openLogbook(p); err != nil || len(b.file.Jobs) != 0 || b.file.Fuel.ETS2 != 1.5 {
+		t.Error(err, b)
 	}
 }

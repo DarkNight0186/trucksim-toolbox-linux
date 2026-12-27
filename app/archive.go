@@ -213,7 +213,7 @@ func (a *hashArchive) look() {
 		return
 	}
 	a.paths = map[string]bool{}
-	a.walk("", 0)
+	a.walk("", 0, map[string]bool{})
 	// Many mods leave the listings out; the manifest is nearly always there.
 	if a.has("manifest.sii") {
 		a.paths["manifest.sii"] = true
@@ -333,10 +333,11 @@ func (a *hashArchive) content(e hashEntry) ([]byte, error) {
 }
 
 // walk follows the folder listings, which are the only place where names are written out.
-func (a *hashArchive) walk(dir string, depth int) {
-	if depth > 40 || len(a.paths) > 2_000_000 {
+func (a *hashArchive) walk(dir string, depth int, seen map[string]bool) {
+	if depth > 40 || len(a.paths) > 2_000_000 || len(seen) > 500_000 || seen[dir] {
 		return
 	}
+	seen[dir] = true
 	for _, e := range a.entries[a.hash(dir)] {
 		if !e.dir {
 			continue
@@ -355,7 +356,7 @@ func (a *hashArchive) walk(dir string, depth int) {
 				path = dir + "/" + path
 			}
 			if sub {
-				a.walk(path, depth+1)
+				a.walk(path, depth+1, seen)
 			} else {
 				a.paths[path] = true
 			}

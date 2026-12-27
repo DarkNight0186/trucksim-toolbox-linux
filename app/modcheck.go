@@ -37,7 +37,7 @@ var (
 	activeHeader  = regexp.MustCompile(`^\[mods\] Active \d+ mods? `)
 	activeSyntax  = regexp.MustCompile(`^\[mods\] Active (?:workshop mod ID (\d+)|local mod (.+?)) \(name: (.*), version: (.*?), author: (.*)\)$`)
 	endSyntax     = regexp.MustCompile(`^(?:quit|exit)$|^\[sys\] process.* shutdown`)
-	createdSyntax = regexp.MustCompile(`log created on : \w+ (\w+ \d+ \d+) @ (\d+:\d+:\d+)`)
+	createdSyntax = regexp.MustCompile(`log created on : \w+ +(\w+) +(\d+) +(\d+) +@ +(\d+:\d+:\d+)`)
 	pluginSyntax  = regexp.MustCompile(`^loading '([^']+)' '[^']*[/\\]plugins[/\\]`)
 )
 
@@ -49,7 +49,21 @@ func readGameLog(path string) (*gameLogFile, error) {
 		return nil, err
 	}
 	defer f.Close()
-	data, err := io.ReadAll(io.LimitReader(f, maxLog))
+	info, err := f.Stat()
+	if err != nil {
+		return nil, err
+	}
+	var data []byte
+	if info.Size() <= maxLog {
+		data, err = io.ReadAll(io.LimitReader(f, maxLog))
+	} else {
+		// A log flooded with errors: the start has the version and the mods, the end has the crash.
+		const start = 16 << 20
+		data = make([]byte, maxLog)
+		if _, err = f.ReadAt(data[:start], 0); err == nil {
+			_, err = f.ReadAt(data[start:], info.Size()-(maxLog-start))
+		}
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -59,7 +73,7 @@ func readGameLog(path string) (*gameLogFile, error) {
 func parseGameLog(data []byte) *gameLogFile {
 	g := &gameLogFile{}
 	if m := createdSyntax.FindSubmatch(data[:min(len(data), 4096)]); m != nil {
-		g.started, _ = time.ParseInLocation("January 2 2006 15:04:05", string(m[1])+" "+string(m[2]), time.Local)
+		g.started, _ = time.ParseInLocation("January 2 2006 15:04:05", string(bytes.Join(m[1:], []byte(" "))), time.Local)
 	}
 	for _, l := range strings.Split(string(data), "\n") {
 		l = strings.ToValidUTF8(strings.TrimRight(l, "\r "), "\uFFFD")
@@ -72,12 +86,14 @@ func parseGameLog(data []byte) *gameLogFile {
 		s, _ := strconv.ParseFloat(m[3], 64)
 		line := logLine{at: float64(h*3600+min*60) + s, tag: m[4], text: m[5]}
 		g.lines = append(g.lines, line)
-		if g.version == "" {
+		if g.version == "" && strings.Contains(line.text, " init ver.") {
 			if v := versionSyntax.FindStringSubmatch(line.text); v != nil {
 				g.version = v[1]
 			}
 		}
-		if activeHeader.MatchString(line.text) {
+		if !strings.HasPrefix(line.text, "[mods]") {
+			// nothing about the mods
+		} else if activeHeader.MatchString(line.text) {
 			g.active = nil // another profile was loaded; the last one counts
 		} else if a := activeSyntax.FindStringSubmatch(line.text); a != nil {
 			mod := &mod{Package: a[2], Name: a[3], Version: a[4], Author: a[5], Workshop: a[1]}
@@ -86,8 +102,10 @@ func parseGameLog(data []byte) *gameLogFile {
 			}
 			g.active = append(g.active, mod)
 		}
-		if p := pluginSyntax.FindStringSubmatch(line.text); p != nil {
-			g.plugins = append(g.plugins, p[1])
+		if strings.HasPrefix(line.text, "loading ") {
+			if p := pluginSyntax.FindStringSubmatch(line.text); p != nil {
+				g.plugins = append(g.plugins, p[1])
+			}
 		}
 	}
 	for _, l := range g.lines[max(0, len(g.lines)-40):] {
@@ -194,8 +212,6 @@ var (
 	pathSyntax   = regexp.MustCompile(`/[A-Za-z0-9_][\w./\-]*\.[A-Za-z][A-Za-z0-9]{1,7}\b`)
 	deviceSyntax = regexp.MustCompile(`<([^<>|]+?) *\| *>?`)
 	unitSyntax   = regexp.MustCompile(`\b[a-z][a-z0-9_]*(?:\.[a-z0-9_]+)+\b`)
-	packSyntax   = regexp.MustCompile(`mod_workshop_package\.[0-9A-Fa-f]{16}`)
-	workshopPath = regexp.MustCompile(`/workshop/content/\d+/(\d+)/`)
 )
 
 const (
@@ -205,11 +221,18 @@ const (
 	scanTime    = 20 * time.Second
 )
 
+type owned struct {
+	mods []int
+	sure bool
+}
+
 type checker struct {
 	mods    []*mod // lowest priority first
 	score   []float64
 	reasons []map[string]bool
 	mention map[string][]int // text that no mod contains as a file -> mods whose definitions mention it
+	marks   [][]string       // how a message can name each mod
+	answers map[string]owned // logs repeat the same message thousands of times
 }
 
 func runCheck(d documentFolder) *checkResult {
@@ -234,7 +257,10 @@ func runCheck(d documentFolder) *checkResult {
 	for _, m := range c.mods {
 		m.inspect(d, g.version)
 		if m.content != nil {
-			defer m.content.Close()
+			defer func() {
+				m.content.Close()
+				m.content = nil
+			}()
 		}
 	}
 	c.score = make([]float64, len(c.mods))
@@ -251,6 +277,7 @@ func runCheck(d documentFolder) *checkResult {
 	}
 	c.judge(r, g, crash)
 	for i := len(c.mods) - 1; i >= 0; i-- {
+		c.mods[i].def = nil // the result stays in memory, the file lists need not
 		r.Mods = append(r.Mods, c.mods[i])
 	}
 	if g.lines != nil {
@@ -286,6 +313,9 @@ func outcome(d documentFolder, g *gameLogFile, logPath string) string {
 	}
 	if g.ended {
 		return "closed"
+	}
+	if s, err := os.Stat(logPath); err == nil && cleanEnd(started, s.ModTime()) {
+		return "closed" // the log of this game version ends differently, but the plugin was told to stop
 	}
 	return "stopped"
 }
@@ -347,13 +377,38 @@ func (c *checker) blame(i int, score float64, reason string) {
 
 // owners finds the mods that a message points to. sure means that the message names the mod or a file inside it.
 func (c *checker) owners(text string) (found []int, sure bool) {
+	if a, ok := c.answers[text]; ok {
+		return a.mods, a.sure
+	}
+	found, sure = c.findOwners(text)
+	if c.answers == nil {
+		c.answers = map[string]owned{}
+	}
+	if len(c.answers) < 50_000 {
+		c.answers[text] = owned{found, sure}
+	}
+	return
+}
+
+func (c *checker) findOwners(text string) (found []int, sure bool) {
+	if c.marks == nil {
+		for _, m := range c.mods {
+			p := strings.ToLower(m.Package)
+			if m.Workshop != "" {
+				c.marks = append(c.marks, []string{p, "/workshop/content/227300/" + m.Workshop + "/", "/workshop/content/270880/" + m.Workshop + "/"})
+			} else {
+				c.marks = append(c.marks, []string{"/mod/" + p + ".scs", "/mod/" + p + ".zip", "/mod/" + p + "/", " " + p + ".scs", "'" + p + ".scs", "] " + p + ".zip"})
+			}
+		}
+	}
 	lower := strings.ToLower(strings.ReplaceAll(text, `\`, "/"))
-	for i, m := range c.mods {
-		pack := strings.ToLower(m.Package)
-		if packSyntax.MatchString(text) && strings.Contains(lower, pack) || m.Workshop != "" && first(workshopPath.FindStringSubmatch(lower+"/")) != "" && workshopPath.FindStringSubmatch(lower + "/")[1] == m.Workshop ||
-			m.Workshop == "" && (strings.Contains(lower, "/mod/"+pack+".scs") || strings.Contains(lower, "/mod/"+pack+".zip") || strings.Contains(lower, "/mod/"+pack+"/") ||
-				strings.Contains(lower, " "+pack+".scs") || strings.Contains(lower, "'"+pack+".scs") || strings.Contains(lower, "] "+pack+".zip")) {
-			return []int{i}, true
+	if strings.Contains(lower, ".scs") || strings.Contains(lower, ".zip") || strings.Contains(lower, "/mod/") || strings.Contains(lower, "workshop") {
+		for i, marks := range c.marks {
+			for _, m := range marks {
+				if strings.Contains(lower, m) {
+					return []int{i}, true
+				}
+			}
 		}
 	}
 	rest := deviceSyntax.ReplaceAllString(text, "")
@@ -452,8 +507,17 @@ func (c *checker) examine(r *checkResult, g *gameLogFile) {
 		end = g.lines[len(g.lines)-1].at
 	}
 	abnormal := r.Outcome == "crashed" || r.Outcome == "stopped"
+	quiet, meaning := map[string]bool{}, map[string]*rule{}
 	for i, l := range g.lines {
-		if l.tag != "ERROR" && !(l.tag == "WARNING" && strings.Contains(l.text, "unknown attribute")) || harmless.MatchString(l.text) {
+		if l.tag == "" {
+			continue
+		}
+		known, ok := quiet[l.text]
+		if !ok {
+			known = harmless.MatchString(l.text)
+			quiet[l.text] = known
+		}
+		if l.tag != "ERROR" && !(l.tag == "WARNING" && strings.Contains(l.text, "unknown attribute")) || known {
 			continue
 		}
 		hits = append(hits, hit{l, abnormal && l.tag == "ERROR" && i >= len(g.lines)-tailLines && end-l.at <= tailSeconds})
@@ -472,14 +536,20 @@ func (c *checker) examine(r *checkResult, g *gameLogFile) {
 			}
 		}
 	}
-	if !c.scan(wanted) {
+	complete := c.scan(wanted)
+	c.answers = nil // the scan adds what was not known before
+	if !complete {
 		r.Notes = append(r.Notes, "Your mods are large. The search through their files was stopped after 20 seconds, so a link between an error and a mod can be missing.")
 	}
 	byRule := map[string]*finding{}
 	mods := map[string]map[string]bool{}
 	early := make([]float64, len(c.mods))
 	for _, h := range hits {
-		rule := ruleFor(h.line.text)
+		rule := meaning[h.line.text]
+		if rule == nil {
+			rule = ruleFor(h.line.text)
+			meaning[h.line.text] = rule
+		}
 		f := byRule[rule.id]
 		if f == nil {
 			f = &finding{Rule: rule.id, Title: rule.title, Explain: rule.explain, Fix: rule.fix, Mods: []string{}, weight: rule.weight}
@@ -585,7 +655,7 @@ func (c *checker) conflicts(r *checkResult) {
 		}
 		return x.Winner+x.Loser < y.Winner+y.Loser
 	})
-	r.Conflicts = r.Conflicts[:min(len(r.Conflicts), 300)]
+	r.Conflicts = r.Conflicts[:min(len(r.Conflicts), 60)]
 }
 
 var crashPlugin = regexp.MustCompile(`(?i)[/\\]plugins[/\\]([^/\\\s]+\.(?:so|dll))`)

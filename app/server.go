@@ -102,7 +102,7 @@ func (p *program) state() map[string]any {
 	home, _ := os.UserHomeDir()
 	installs := []map[string]any{}
 	for _, g := range findGames() {
-		installs = append(installs, map[string]any{"key": g.key, "proton": g.proton, "installed": g.installed(), "folder": filepath.Dir(filepath.Dir(g.folder)),
+		installs = append(installs, map[string]any{"key": g.key, "proton": g.proton, "installed": g.installed() && !g.outdated(), "folder": filepath.Dir(filepath.Dir(g.folder)),
 			"flatpak": strings.Contains(g.folder, "/com.valvesoftware.Steam/")})
 	}
 	folders := []map[string]any{}
@@ -116,11 +116,11 @@ func (p *program) state() map[string]any {
 		running = map[string]any{"key": g.key, "proton": g.proton, "data": readTelemetry().active}
 	}
 	p.book.mu.Lock()
-	revision := p.book.revision
+	revision, current, problem := p.book.revision, p.book.current(), p.book.problem
 	p.book.mu.Unlock()
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	return map[string]any{"version": version, "home": home, "game": running, "installs": installs, "folders": folders, "search": p.search.state(), "revision": revision,
+	return map[string]any{"version": version, "home": home, "game": running, "installs": installs, "folders": folders, "search": p.search.state(), "revision": revision, "current": current, "saveProblem": problem, "otherPlugin": otherPlugin.Load(),
 		"checks": p.checks, "checking": p.checking, "crashed": p.crashed, "background": startsWithDesktop()}
 }
 
@@ -141,8 +141,9 @@ func (p *program) post(command string, r *http.Request) any {
 		folders := documentFolders()
 		for _, d := range folders {
 			if q.Get("folder") == d.path || q.Get("folder") == "" && !d.at.IsZero() {
-				go p.runCheck(d)
-				time.Sleep(20 * time.Millisecond) // so that the state below already says that it runs
+				if p.beginCheck() {
+					go p.finishCheck(d)
+				}
 				return p.state()
 			}
 		}
@@ -159,6 +160,11 @@ func (p *program) post(command string, r *http.Request) any {
 		p.book.save(true)
 	case "delete":
 		if p.book.remove(id) {
+			p.book.save(true)
+		}
+	case "deletecost":
+		amount, _ := strconv.ParseInt(q.Get("amount"), 10, 64)
+		if p.book.removeLoose(id, q.Get("kind"), amount) {
 			p.book.save(true)
 		}
 	case "fuel":

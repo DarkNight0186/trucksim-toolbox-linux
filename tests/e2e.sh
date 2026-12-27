@@ -16,7 +16,7 @@ api() { curl -s -X "$1" -H 'X-Local: 1' "http://127.0.0.1:31388/api/$2"; }
 has() { api GET "$1" | python3 -c "import json,sys; d=json.load(sys.stdin); sys.exit(0 if ($2) else 1)" || { api GET "$1" | head -c 3000; echo; fail "$3"; }; }
 sleep 1.5
 SECONDS_TO_PLAY=${1:-12}
-(cd "$G/bin/linux_x64"; exec ./eurotrucks2 $SECONDS_TO_PLAY crash > $T/game.log 2>&1) & sleep 4
+(cd "$G/bin/linux_x64"; exec ./eurotrucks2 $SECONDS_TO_PLAY crash > $T/game.log 2>&1) & sleep 5; touch "$D/game.log.txt"
 has state "d['game']['key']=='ets2' and d['game']['data']" "the game was not noticed"
 has logbook "d['jobs'][0]['status']=='open' and d['current']" "the job was not noticed"
 wait %2 2>/dev/null; sleep 6

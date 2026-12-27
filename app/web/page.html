@@ -83,6 +83,7 @@ code{font:.92em ui-monospace,monospace}
 <div id="live"><span class="dot"></span><span></span></div></header>
 <main>
 <div id="book" role="tabpanel" aria-labelledby="tab-book">
+  <section id="saveBox" role="alert" hidden><h2 class="loss">Not saved</h2><p id="saveText"></p></section>
   <section id="needSetup" hidden><h2>The recorder is not ready</h2><p id="needText" class="soft"></p><p style="margin-top:.7rem"><button class="main" id="goSetup">Open Setup</button></p></section>
   <section id="now" hidden></section>
   <section>
@@ -96,6 +97,7 @@ code{font:.92em ui-monospace,monospace}
     <p id="spent" class="soft" style="margin-top:.7rem"></p>
   </section>
   <section><h2 id="listTitle">Deliveries</h2><p id="empty" class="soft" hidden></p><div class="scroll" id="jobs" style="margin-top:.7rem"></div></section>
+  <section id="looseBox" hidden><h2>Costs without a job</h2><div class="scroll" id="loose" style="margin-top:.7rem"></div></section>
   <section id="stopBox" hidden><h2>Fuel stops</h2><div class="scroll" id="stops" style="margin-top:.7rem"></div></section>
 </div>
 <div id="check" role="tabpanel" aria-labelledby="tab-check" hidden>
@@ -124,13 +126,13 @@ code{font:.92em ui-monospace,monospace}
 <div id="note" role="status" hidden></div>
 <script>
 const $=id=>document.getElementById(id),names={ets2:"Euro Truck Simulator 2",ats:"American Truck Simulator"},GALLON=3.785411784,MILE=1.609344;
-let state=null,book={jobs:[],loose:[],stops:[],fuel:{ets2:0,ats:0}},bookRevision=-1,checks=-1,result=null,openJob=0,pickedGame="",asked=false,noteTimer;
+let state=null,book={jobs:[],loose:[],stops:[],fuel:{ets2:0,ats:0}},bookRevision=-1,checks=-1,result=null,openJob=0,redraw=false,pickedGame="",asked=false,noteTimer;
 // el("p.soft","text",child,…): every text goes in as text, never as HTML.
 function el(spec,...kids){const [tag,...cls]=spec.split("."),n=document.createElement(tag);if(cls.length)n.className=cls.join(" ");
   for(const k of kids.flat())if(k!=null&&k!==false)n.append(k);return n}
 function btn(text,run,cls){const b=el("button"+(cls?"."+cls:""),text);b.type="button";b.onclick=run;return b}
 const nf=(v,d=0)=>v.toLocaleString(undefined,{maximumFractionDigits:d,minimumFractionDigits:0});
-const money=(v,g)=>v.toLocaleString(undefined,{style:"currency",currency:g==="ats"?"USD":"EUR",maximumFractionDigits:0});
+const money=(v,g)=>(Math.round(v)||0).toLocaleString(undefined,{style:"currency",currency:g==="ats"?"USD":"EUR",maximumFractionDigits:0});
 const dist=(km,g)=>g==="ats"?nf(km/MILE)+" mi":nf(km)+" km";
 const fuelText=(l,g)=>g==="ats"?nf(l/GALLON,1)+" gal":nf(l,1)+" l";
 const pump=(p,g)=>g==="ats"?"$"+(p*GALLON).toFixed(2)+"/gal":"€"+p.toFixed(3)+"/l";
@@ -138,6 +140,7 @@ const weight=(kg,g)=>g==="ats"?nf(kg*2.20462262)+" lb":nf(kg/1000,1)+" t";
 const when=ms=>new Date(ms).toLocaleString(undefined,{dateStyle:"medium",timeStyle:"short"});
 const span=m=>m>=60?Math.floor(m/60)+" h "+(m%60?m%60+" min":""):m+" min";
 const words=s=>{s=(s||"").replace(/_/g," ");return s.charAt(0).toUpperCase()+s.slice(1)};
+const kind=k=>kinds[k]||[k,words(k)];
 const kinds={toll:["toll","Tolls"],fine:["fine","Fines"],ferry:["ferry","Ferries"],train:["train","Trains"]};
 const markets={quick_job:"Quick job",freight_market:"Freight market",cargo_market:"Cargo market",external_contracts:"World of Trucks contract",external_market:"World of Trucks market"};
 function note(t){$("note").textContent=t;$("note").hidden=!t;clearTimeout(noteTimer);noteTimer=setTimeout(()=>$("note").hidden=true,7000)}
@@ -157,7 +160,8 @@ const profit=j=>j.revenue-(j.penalty||0)-spent(j)-fuelCost(j);
 // ---- shell ----
 const tabs=["book","check","setup"];
 function tab(name,focus){for(const t of tabs){const on=t===name;$(t).hidden=!on;$("tab-"+t).setAttribute("aria-selected",on);$("tab-"+t).tabIndex=on?0:-1;if(on&&focus)$("tab-"+t).focus()}
-  if(name==="check"){if(state?.crashed)post("seen");if(!asked&&state&&!state.checking&&!result&&state.folders.length){asked=true;post("check")}}}
+  if(name==="check"){if(state?.crashed)post("seen");firstCheck()}}
+function firstCheck(){if(!$("check").hidden&&!asked&&state&&!state.checking&&!result&&state.folders.length){asked=true;post("check")}}
 for(const t of tabs)$("tab-"+t).onclick=()=>tab(t);
 document.querySelector("nav").onkeydown=e=>{const d={ArrowRight:1,ArrowLeft:-1}[e.key];if(d){const i=tabs.findIndex(t=>!$(t).hidden);tab(tabs[(i+d+3)%3],true)}};
 $("goSetup").onclick=()=>tab("setup");$("crashOpen").onclick=()=>tab("check");
@@ -173,8 +177,9 @@ function show(s){
   $("crash").hidden=!s.crashed||!$("check").hidden;$("crashText").textContent="Your game ended unexpectedly. "+s.crashed;
   $("version").textContent=s.version;$("background").checked=s.background;
   const missing=s.installs.filter(i=>!i.installed);
-  $("needSetup").hidden=!(g&&!g.data||!s.installs.length||s.installs.length===missing.length);
-  $("needText").textContent=!s.installs.length?(s.search.running?"Searching this PC for your games…":"No game was found on this PC yet."):s.installs.length===missing.length?"The game plugin that reports your deliveries is not installed yet.":"The game runs but sends no data. Accept the notice about SDK features in the game. If there was none, restart the game.";
+  $("saveBox").hidden=!s.saveProblem;$("saveText").textContent="The logbook cannot be saved: "+s.saveProblem+". Your deliveries are kept in memory; free some disk space and leave the program open.";
+  $("needSetup").hidden=!(g&&!g.data||s.otherPlugin||!s.installs.length||s.installs.length===missing.length);
+  $("needText").textContent=!s.installs.length?(s.search.running?"Searching this PC for your games…":"No game was found on this PC yet."):s.installs.length===missing.length?"The game plugin that reports your deliveries is not installed yet.":s.otherPlugin?"The game uses a plugin version that this program does not understand. Update TruckSim Toolbox and your telemetry program.":"The game runs but sends no data. Accept the notice about SDK features in the game. If there was none, restart the game.";
   draw("installs",[s.installs,s.search],()=>s.installs.length?s.installs.map(i=>el("div.row",el("span.dot"+(i.installed?".on":"")),el("span",names[i.key]+(i.proton?" (Proton)":" (native)"),el("small",(i.installed?"Plugin installed · ":"Plugin missing · ")+i.folder))))
     :[el("div.row",el("span.dot"),el("span",s.search.running?"Searching for games…":"No game found",el("small",s.search.running?"This can take a minute or two.":"Is the game installed and its drive connected?")))]);
   $("install").hidden=!missing.length;$("search").disabled=s.search.running;$("search").textContent=s.search.running?"Searching…":"Search for games";
@@ -183,6 +188,8 @@ function show(s){
   $("folder").hidden=s.folders.length<2;$("again").disabled=s.checking||!s.folders.length;$("again").textContent=s.checking?"Checking…":"Check again";
   if(s.revision!==bookRevision){bookRevision=s.revision;api("GET","logbook").then(b=>{book={...b,jobs:b.jobs||[],loose:b.loose||[],stops:b.stops||[]};drawBook()}).catch(()=>bookRevision=-1)}
   if(s.checks!==checks){checks=s.checks;if(checks)api("GET","check").then(c=>{result=c.result;drawCheck()}).catch(()=>checks=-1)}
+  if(s.current&&s.current.id===book.current){const i=book.jobs.findIndex(j=>j.id===s.current.id);if(i>=0){book.jobs[i]=s.current;drawNow()}}
+  firstCheck();
   if(!result)draw("checkOut",[s.checking,s.folders.length],()=>[el("section",el("p.soft",s.checking?"Reading the log and your mods…":s.folders.length?"Press Check again to look at the last session.":"No game log found. Start the game once, then come back."))]);
 }
 
@@ -200,26 +207,34 @@ function drawBook(){
   const done=jobs.filter(j=>j.status!=="open"),delivered=done.filter(j=>j.status==="delivered");
   const loose=q?[]:book.loose.filter(c=>c.game===g&&c.at>=since);
   const by={toll:0,fine:0,ferry:0,train:0};
-  for(const c of [...done.flatMap(j=>j.costs||[]),...loose])by[c.kind]+=c.amount;
+  for(const c of [...done.flatMap(j=>j.costs||[]),...loose])by[c.kind]=(by[c.kind]||0)+c.amount;
   const fuel=done.reduce((s,j)=>s+fuelCost(j),0),fees=done.reduce((s,j)=>s+(j.penalty||0),0),income=done.reduce((s,j)=>s+j.revenue,0);
-  const costs=by.toll+by.fine+by.ferry+by.train+fuel+fees;
+  const costs=Object.values(by).reduce((s,v)=>s+v,0)+fuel+fees;
   $("figures").replaceChildren(figure("Profit",money(income-costs,g),"lead"),figure("Earned",money(income,g)),figure("Costs",money(costs,g)),figure("Deliveries",nf(delivered.length)),figure("Distance",dist(delivered.reduce((s,j)=>s+(j.km||0),0),g)));
-  const parts=[...Object.entries(by).map(([k,v])=>[kinds[k][1],v]),["Fuel",fuel],["Cancelled jobs",fees]].filter(p=>p[1]>0);
+  const parts=[...Object.entries(by).map(([k,v])=>[kind(k)[1],v]),["Fuel",fuel],["Cancelled jobs",fees]].filter(p=>p[1]>0);
   $("spent").textContent=parts.map(p=>p[0]+" "+money(p[1],g)).join(" · ");$("spent").hidden=!parts.length;
   const stops=book.stops.filter(x=>x.game===g&&x.at>=since&&x.how);
   $("stopBox").hidden=!stops.length||!!q;
   if(stops.length)$("stops").replaceChildren(el("table",el("thead",el("tr",el("th","Where"),el("th.wide","When"),el("th.num","Amount"),el("th.num.wide","Price"),el("th.num","Paid"))),el("tbody",[...stops].reverse().slice(0,50).map(x=>el("tr",
     el("td",x.country||"Unknown country",el("small",{country:"Price of the country",balance:"Confirmed by your bank balance",set:"Your own price: no country price found",free:"Quick job, paid by the company"}[x.how])),el("td.wide",when(x.at)),el("td.num",fuelText(x.litres,g)),
     el("td.num.wide",x.how==="free"?"–":pump(x.price,g)),el("td.num",money(x.how==="free"?0:x.price*x.litres,g)))))));
+  $("looseBox").hidden=!loose.length;
+  if(loose.length)$("loose").replaceChildren(el("table",el("thead",el("tr",el("th","What"),el("th.wide","When"),el("th.num","Paid"),el("th",""))),el("tbody",[...loose].reverse().slice(0,50).map(c=>{
+    const del=btn("Delete",()=>post("deletecost?id="+c.at+"&kind="+encodeURIComponent(c.kind)+"&amount="+c.amount));del.setAttribute("aria-label","Delete "+costName(c));return el("tr",el("td",costName(c)),el("td.wide",when(c.at)),el("td.num",money(c.amount,g)),el("td.num",del))}))));
+  drawNow();
+  drawJobs(jobs,g)}
+function drawNow(){
   const now=book.jobs.find(j=>j.id===book.current);
   $("now").hidden=!now;
-  if(now){const left=(now.plannedKm||0)-(now.fuelKm||0);
+  if(now){
     $("now").replaceChildren(el("small","Current job"),el("h2",(now.from||"?")+" → "+(now.to||"?")),el("p.soft",[now.cargo,now.mass?weight(now.mass,now.game):"",now.income?money(now.income,now.game)+" offered":"",now.plannedKm?dist(now.plannedKm,now.game)+" planned":"",
-      now.fuelKm>=1?dist(now.fuelKm,now.game)+" driven":"",spent(now)?money(spent(now),now.game)+" spent so far":""].filter(Boolean).join(" · ")))}
+      now.fuelKm>=1?dist(now.fuelKm,now.game)+" driven":"",spent(now)?money(spent(now),now.game)+" spent so far":""].filter(Boolean).join(" · ")))}}
+const costName=c=>words(kind(c.kind)[0])+(c.detail?": "+(c.kind==="fine"?words(c.detail).toLowerCase():c.detail):"");
+function drawJobs(jobs,g){
   $("empty").hidden=jobs.length>0;$("jobs").hidden=!jobs.length;$("export").disabled=!book.jobs.length;
   $("empty").textContent=book.jobs.some(j=>j.game===g)?"Nothing matches this period and search.":"No deliveries yet. Take a job in the game and it appears here by itself.";
-  if($("jobs").contains(document.activeElement)&&document.activeElement.matches("textarea"))return; // do not tear down a note that is being written
-  const focus=document.activeElement?.dataset?.job;
+  if($("jobs").contains(document.activeElement)&&(document.activeElement.matches("textarea")||$("jobs").querySelector("[data-sure]"))){redraw=true;return} // not while a note is written or a delete is being confirmed
+  redraw=false;const focus=document.activeElement?.dataset?.job;
   $("jobs").replaceChildren(el("table",el("thead",el("tr",el("th","Job"),el("th.wide","Finished"),el("th.num.wide","Distance"),el("th.num.wide","Earned"),el("th.num.wide","Costs"),el("th.num","Profit"))),
     el("tbody",[...jobs].reverse().slice(0,500).flatMap(jobRow))));
   if(jobs.length>500)$("jobs").append(el("p.soft","Showing the newest 500 of "+nf(jobs.length)+". The export has all of them."));
@@ -238,10 +253,10 @@ function details(j){
   const facts=el("div.facts",fact("From",[j.fromCompany,j.from].filter(Boolean).join(", ")),fact("To",[j.toCompany,j.to].filter(Boolean).join(", ")),fact("Weight",j.mass?weight(j.mass,g):""),fact("Job type",markets[j.market]||words(j.market)),
     fact("Started",when(j.startedAt)),fact("Finished",j.endedAt?when(j.endedAt):""),fact("Time in the game",j.minutes?span(j.minutes):""),fact("Offered",j.income?money(j.income,g):""),fact("Experience",j.xp?nf(j.xp)+" XP":""),
     fact("Cargo damage",j.status==="delivered"?nf(j.damage*100||0,1)+" %":""),fact("Fuel used",measured));
-  const costs=[...(j.costs||[]).map(c=>[words(kinds[c.kind][0])+(c.detail?": "+(c.kind==="fine"?words(c.detail).toLowerCase():c.detail):""),c.amount])];
+  const costs=(j.costs||[]).map(c=>[costName(c),c.amount]);
   if(fuelCost(j))costs.push(["Fuel",fuelCost(j)]);if(j.penalty)costs.push(["Cancellation fee",j.penalty]);
-  const text=el("textarea");text.rows=2;text.value=j.note||"";text.maxLength=2000;text.placeholder="Add a note…";text.setAttribute("aria-label","Note");text.onchange=()=>{j.note=text.value;post("note?id="+j.id,{note:text.value})};
-  const del=btn("Delete this job",()=>{if(del.dataset.sure){openJob=0;post("delete?id="+j.id)}else{del.dataset.sure=1;del.textContent="Press again to delete";setTimeout(()=>{delete del.dataset.sure;del.textContent="Delete this job"},4000)}});
+  const text=el("textarea");text.rows=2;text.value=j.note||"";text.maxLength=2000;text.placeholder="Add a note…";text.setAttribute("aria-label","Note");text.onblur=()=>setTimeout(()=>{if(redraw)drawBook()},400);text.onchange=()=>{j.note=text.value;post("note?id="+j.id,{note:text.value})};
+  const del=btn("Delete this job",()=>{if(del.dataset.sure){openJob=0;post("delete?id="+j.id)}else{del.dataset.sure=1;del.textContent="Press again to delete";setTimeout(()=>{delete del.dataset.sure;del.textContent="Delete this job";if(redraw)drawBook()},4000)}});
   const td=el("td",facts,costs.length>0&&el("ul.costs",costs.map(c=>el("li",el("span",c[0]),el("span",money(c[1],g))))),text,el("div.bar",del));td.colSpan=6;td.lastChild.style.marginTop=".7rem";
   return el("tr.detail",td)}
 $("gamePick").onchange=e=>{pickedGame=e.target.value;drawBook()};$("period").onchange=drawBook;$("find").oninput=drawBook;
@@ -257,7 +272,7 @@ function drawCheck(){
   if(r.suspects.length)out.push(el("section",el("h2",r.outcome==="closed"||r.outcome==="running"?"Mods worth a look":"Why these mods"),r.suspects.map(s=>el("div.item",el("h3",s.name),el("ul.plain",s.reasons.map(x=>el("li",words(x))))))));
   if(r.findings.length)out.push(el("section",el("h2","What the log says"),r.findings.map(f=>el("div.item",el("h3",f.title,el("span.tag",nf(f.count)+"×"),f.atEnd&&el("span.tag.bad","Right before the end")),el("p",f.explain+" "+f.fix),f.mods.length>0&&el("p.soft","Mods: "+list(f.mods)),el("details",el("summary","Messages"),el("pre",short(f.lines.join("\n"))))))));
   if(r.conflicts.length||r.everyone){out.push(el("section",el("h2","Mods that change the same files"),el("p.soft","This is often intended. The mod higher in the list wins, and the other one's version of the file is not used."+(r.everyone?" "+nf(r.everyone)+" files that more than eight mods change are left out.":"")),
-    r.conflicts.slice(0,60).map(c=>el("details.item",el("summary",c.winner+" overrides "+c.loser,el("span.tag",nf(c.count)+(c.count===1?" file":" files"))),el("pre",c.files.join("\n")+(c.count>c.files.length?"\n… and "+nf(c.count-c.files.length)+" more":""))))))}
+    r.conflicts.map(c=>el("details.item",el("summary",c.winner+" overrides "+c.loser,el("span.tag",nf(c.count)+(c.count===1?" file":" files"))),el("pre",c.files.join("\n")+(c.count>c.files.length?"\n… and "+nf(c.count-c.files.length)+" more":""))))))}
   if(r.mods.length){const t=el("div.scroll",el("table",el("thead",el("tr",el("th","Mod, highest priority first"),el("th.wide","Version"),el("th.wide","Made for"))),el("tbody",r.mods.map(m=>el("tr",el("td",m.name||m.package,
     m.problem==="missing"&&el("span.tag.bad","Not on this PC"),m.problem==="unreadable"&&el("span.tag.bad","Not readable"),m.outdated&&el("span.tag.bad","Other game version"),el("small",[m.author,m.workshop?"Workshop "+m.workshop:m.package,m.hidden?"some file names are hidden":""].filter(Boolean).join(" · "))),el("td.wide",m.version||"–"),el("td.wide",(m.madeFor||[]).join(", ")||"Not stated"))))));
     t.style.marginTop=".7rem";out.push(el("section",el("h2",nf(r.mods.length)+(r.mods.length===1?" active mod":" active mods")),t))}
@@ -280,7 +295,8 @@ function fuelHint(){$("fuelHint").textContent=$("fuelMode").value==="1"?"This pr
 $("fuelMode").onchange=fuelHint;
 $("fuel").onsubmit=e=>{e.preventDefault();const v=id=>parseFloat($(id).value.replace(",","."));post("fuel?ets2="+v("fuelEts")+"&ats="+v("fuelAts")/GALLON+"&fixed="+$("fuelMode").value).then(()=>{if(!state.note)note("Fuel price saved.")})};
 $("fuelReport").onclick=async()=>{$("fuelReport").disabled=true;note("Reading the game's fuel prices…");try{const t=(await api("GET","fuelreport")).text;await copy(t);note("Fuel report copied. Paste it into the chat with Claude, or into a bug report.")}catch{note("The report could not be made.")}$("fuelReport").disabled=false};
-poll();setInterval(poll,2000);
+let ticks=0;
+poll();setInterval(()=>{if(!document.hidden||++ticks%5===0)poll()},2000);document.addEventListener("visibilitychange",()=>{if(!document.hidden)poll()});
 </script>
 </body>
 </html>

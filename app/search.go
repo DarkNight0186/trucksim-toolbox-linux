@@ -37,10 +37,8 @@ func saveGame(root string) error {
 	if slices.Contains(games, root) || strings.Contains(root, "\n") {
 		return nil
 	}
-	if err := os.MkdirAll(configDir(), 0700); err != nil {
-		return err
-	}
-	return os.WriteFile(gamesFile(), []byte(strings.Join(append(games, root), "\n")+"\n"), 0600)
+	defer forgetLibraries()
+	return writeAtomically(gamesFile(), []byte(strings.Join(append(games, root), "\n")+"\n"))
 }
 
 var gameExecutables = []string{"bin/linux_x64/eurotrucks2", "bin/win_x64/eurotrucks2.exe", "bin/linux_x64/amtrucks", "bin/win_x64/amtrucks.exe"}

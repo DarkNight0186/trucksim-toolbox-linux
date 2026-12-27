@@ -382,7 +382,7 @@ func offers(game string, x, z float64, known map[string]countryPrice) (out []off
 type fuelWatch struct {
 	prices map[string]map[string]countryPrice
 	loaded map[string]time.Time
-	pid    int
+	pid    map[string]int // the game process that the prices were read for
 	looked time.Time
 	seen   map[string]time.Time
 	busy   chan struct{}
@@ -392,7 +392,7 @@ type fuelWatch struct {
 func (w *fuelWatch) step(book *logbook, t telemetry) {
 	if w.busy == nil {
 		w.busy = make(chan struct{}, 1)
-		w.prices, w.loaded, w.seen = map[string]map[string]countryPrice{}, map[string]time.Time{}, map[string]time.Time{}
+		w.prices, w.loaded, w.seen, w.pid = map[string]map[string]countryPrice{}, map[string]time.Time{}, map[string]time.Time{}, map[string]int{}
 	}
 	select {
 	case w.busy <- struct{}{}:
@@ -411,7 +411,11 @@ func (w *fuelWatch) step(book *logbook, t telemetry) {
 			level = t.fuel
 		}
 		book.price(level, w.known)
-		if time.Since(w.looked) > 5*time.Second {
+		pause := time.Minute
+		if game.running() {
+			pause = 5 * time.Second
+		}
+		if time.Since(w.looked) > pause {
 			w.looked = time.Now()
 			w.saves(book)
 		}
@@ -424,13 +428,13 @@ func (w *fuelWatch) known(key string) map[string]countryPrice {
 	if g := game.info(); g != nil {
 		pid = g.pid
 	}
-	if w.prices[key] == nil || pid != w.pid || time.Since(w.loaded[key]) > 6*time.Hour {
+	if w.prices[key] == nil || pid != w.pid[key] || time.Since(w.loaded[key]) > 6*time.Hour {
 		paths, names := gameArchives(key)
 		prices, problems := readPrices(key, paths, names)
 		for _, p := range problems {
 			logOnce("price "+p, "fuel prices: %s", p)
 		}
-		w.prices[key], w.loaded[key], w.pid = prices, time.Now(), pid
+		w.prices[key], w.loaded[key], w.pid[key] = prices, time.Now(), pid
 	}
 	return w.prices[key]
 }
@@ -590,6 +594,10 @@ func fuelReport(book *logbook) string {
 	say("\nBetween saves (money that no event explains):")
 	for _, s := range book.file.Samples {
 		say("  %s  %s  unexplained %d, fuel %.1f l, by country prices %.0f", time.UnixMilli(s.At).Format("2006-01-02 15:04"), s.Game, s.Rest, s.Litres, s.Listed)
+	}
+	say("\nProgram log:")
+	for _, l := range recentLog() {
+		say("  %s", l)
 	}
 	return b.String()
 }

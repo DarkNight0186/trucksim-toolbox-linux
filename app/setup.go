@@ -1,6 +1,8 @@
 package main
 
 import (
+	"bytes"
+	"crypto/sha256"
 	_ "embed"
 	"fmt"
 	"os"
@@ -39,6 +41,17 @@ func (g gameInstall) plugin() []byte {
 
 // installed is true for any copy: the telemetry program for TruckSim GPS installs the same plugin and keeps it up to date.
 func (g gameInstall) installed() bool { return existing(g.pluginPath()) != "" }
+
+// installedMark is an empty file named after a plugin version that this program installed.
+func installedMark(plugin []byte) string {
+	return filepath.Join(configDir(), "plugins", fmt.Sprintf("%x", sha256.Sum256(plugin)))
+}
+
+// outdated is true for an older copy that this program installed. Any other copy belongs to the telemetry program.
+func (g gameInstall) outdated() bool {
+	now, err := os.ReadFile(g.pluginPath())
+	return err == nil && !bytes.Equal(now, g.plugin()) && existing(installedMark(now)) != ""
+}
 
 func (g gameInstall) label() string {
 	if g.proton {
@@ -80,11 +93,11 @@ func findGames(extra ...string) []gameInstall {
 
 func installPlugins(games []gameInstall) (failures []string) {
 	for _, g := range games {
-		if g.installed() {
+		path := g.pluginPath()
+		if g.installed() && !g.outdated() {
 			logf("%s: plugin is installed", g.label())
 			continue
 		}
-		path := g.pluginPath()
 		// Write next to the target and rename: a running game keeps the file that it loaded.
 		err := os.MkdirAll(filepath.Dir(path), 0755)
 		if err == nil {
@@ -96,6 +109,9 @@ func installPlugins(games []gameInstall) (failures []string) {
 			logf("%s: cannot install the plugin: %v", g.label(), err)
 			failures = append(failures, fmt.Sprintf("%s: %v", g.label(), err))
 			continue
+		}
+		if err := writeAtomically(installedMark(g.plugin()), nil); err != nil {
+			logf("cannot remember the plugin version: %v", err)
 		}
 		logf("%s: installed %s (restart the game if it is running)", g.label(), path)
 	}

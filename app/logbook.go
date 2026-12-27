@@ -3,6 +3,8 @@ package main
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
+	"math"
 	"os"
 	"path/filepath"
 	"slices"
@@ -58,6 +60,11 @@ type job struct {
 	Note        string  `json:"note,omitempty"`
 }
 
+type lastClock struct {
+	Game string `json:"game"`
+	Time uint32 `json:"time"`
+}
+
 type cursor struct {
 	Session int64  `json:"session"`
 	Seq     uint32 `json:"seq"`
@@ -83,6 +90,7 @@ type logbookFile struct {
 	Ended    int64              `json:"ended"`    // the job whose configuration was cleared last; its result comes next
 	Reopened int64              `json:"reopened"` // a finished job that appeared again
 	WentBack bool               `json:"wentBack"` // the game clock went back since the last delivery
+	Clock    lastClock          `json:"clock"`    // the last game time that was seen
 	Resync   bool               `json:"resync"`   // the game was started again and may have loaded an older save
 }
 
@@ -101,7 +109,11 @@ type logbook struct {
 	revision int
 	dirty    bool
 	saved    time.Time
+	problem  string     // why the last save failed
+	writing  sync.Mutex // one write at a time, and never while mu is held: a slow disk must not stop the page
 }
+
+const logbookVersion = 1
 
 func openLogbook(path string) (*logbook, error) {
 	b := &logbook{path: path, file: logbookFile{Version: 1, Fuel: fuelPrices{1.5, 1.05}}, revision: 1}
@@ -119,30 +131,60 @@ func openLogbook(path string) (*logbook, error) {
 			return nil, err
 		}
 		logf("the logbook is damaged and was kept as %s", kept)
-		b.file = logbookFile{Version: 1, Fuel: fuelPrices{1.5, 1.05}}
-		if old, err := os.ReadFile(path + ".bak"); err == nil && json.Unmarshal(old, &b.file) == nil {
-			logf("restored the logbook from its backup")
+		empty := logbookFile{Version: logbookVersion, Fuel: fuelPrices{1.5, 1.05}}
+		b.file = empty
+		if old, err := os.ReadFile(path + ".bak"); err == nil {
+			if json.Unmarshal(old, &b.file) == nil {
+				logf("restored the logbook from its backup")
+			} else {
+				b.file = empty // half of a damaged backup is worse than none
+			}
 		}
 	}
+	if b.file.Version > logbookVersion {
+		// A newer program wrote it. This one would drop what it does not know, so the original is kept.
+		writeAtomically(fmt.Sprintf("%s.version-%d", path, b.file.Version), data)
+	}
+	b.file.Version = logbookVersion
+	b.repair()
 	return b, nil
+}
+
+// repair makes sure that nothing in the file can trip the program later.
+func (b *logbook) repair() {
+	f := &b.file
+	f.Jobs = slices.DeleteFunc(f.Jobs, func(j *job) bool { return j == nil })
+	f.Stops = slices.DeleteFunc(f.Stops, func(s *fuelStop) bool { return s == nil || s.Litres <= 0 })
+	if f.Current != 0 && b.find(f.Current) == nil {
+		f.Current = 0
+	}
 }
 
 // save writes atomically and keeps one copy that is at least a day old.
 func (b *logbook) save(force bool) {
+	b.writing.Lock()
+	defer b.writing.Unlock()
 	b.mu.Lock()
-	defer b.mu.Unlock()
-	if !b.dirty || !force && time.Since(b.saved) < 20*time.Second {
+	if !b.dirty || !force && time.Since(b.saved) < time.Minute {
+		b.mu.Unlock()
 		return
 	}
 	data, err := json.Marshal(b.file)
+	b.dirty, b.saved = false, time.Now()
+	b.mu.Unlock()
 	if err == nil {
 		err = writeAtomically(b.path, data)
 	}
+	b.mu.Lock()
+	b.problem = ""
+	if err != nil {
+		b.dirty, b.problem = true, err.Error() // the page shows it; the next try comes in a minute
+	}
+	b.mu.Unlock()
 	if err != nil {
 		logOnce("save", "cannot save the logbook: %v", err)
 		return
 	}
-	b.dirty, b.saved = false, time.Now()
 	if s, err := os.Stat(b.path + ".bak"); err != nil || time.Since(s.ModTime()) > 24*time.Hour {
 		writeAtomically(b.path+".bak", data)
 	}
@@ -192,7 +234,15 @@ func (e event) int(key string) int64 {
 
 func (e event) num(key string) float64 {
 	n, _ := strconv.ParseFloat(e.values[key], 64)
-	return n
+	return finite(n)
+}
+
+// finite keeps out values that are no numbers: JSON cannot hold them, and one would stop the logbook from being saved.
+func finite(v float64) float64 {
+	if math.IsNaN(v) || math.IsInf(v, 0) {
+		return 0
+	}
+	return v
 }
 
 // jobKey recognises the same job after a reload. Localised names are left out: the language can change.
@@ -206,6 +256,9 @@ func (b *logbook) apply(game string, e event, truck string) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	f := &b.file
+	if e.at <= 0 {
+		e.at = time.Now().UnixMilli()
+	}
 	if e.gameTime > 0 {
 		b.resync(e.gameTime - 1) // the save was loaded before this happened
 	}
@@ -254,7 +307,7 @@ func (b *logbook) apply(game string, e event, truck string) {
 	case "player.refuel":
 		b.refuelled(game, e)
 	case "clock.back":
-		b.wentBack(e)
+		b.wentBack(game, e)
 	default:
 		return
 	}
@@ -272,10 +325,25 @@ func (b *logbook) newSession() {
 }
 
 // clock tells the current game time while driving.
-func (b *logbook) clock(gameTime uint32) {
+func (b *logbook) clock(game string, gameTime uint32) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
+	if gameTime == 0 {
+		return
+	}
+	f := &b.file
+	if f.Resync && f.Clock.Game == game {
+		b.undoLoose(game, f.Clock.Time, gameTime, time.Now().UnixMilli())
+	}
+	f.Clock = lastClock{game, gameTime}
 	b.resync(gameTime)
+	if f.Current == 0 {
+		f.Resync = false // no job is on the road, so there is none to compare
+	}
+	if j := b.find(b.file.Current); j != nil && j.StartTime == 0 && gameTime > 0 {
+		j.StartTime = gameTime // the first messages of a session carry no time
+		b.dirty = true
+	}
 }
 
 // resync drops costs that the loaded save has not seen, as soon as the job and the time are both known.
@@ -393,7 +461,7 @@ func (b *logbook) spend(game string, c cost, e event) {
 }
 
 // wentBack undoes what an older save has not seen yet. Changing the profile moves the clock too, so only the current job is touched.
-func (b *logbook) wentBack(e event) {
+func (b *logbook) wentBack(game string, e event) {
 	f := &b.file
 	f.WentBack = true
 	if old := b.find(f.Reopened); old != nil {
@@ -401,9 +469,32 @@ func (b *logbook) wentBack(e event) {
 		f.Current, f.Reopened = old.ID, 0
 		return
 	}
-	// A jump of more than two game days is most likely another profile, whose clock says nothing about this job.
-	if j := b.find(f.Current); j != nil && e.int("from")-int64(e.gameTime) <= 2*24*60 {
+	// A jump of more than two game days is most likely another profile, whose clock says nothing about this one.
+	from := e.int("from")
+	if from-int64(e.gameTime) > 2*24*60 {
+		return
+	}
+	if j := b.find(f.Current); j != nil {
 		b.rewind(j, e.gameTime)
+	}
+	b.undoLoose(game, uint32(max(from, 0)), e.gameTime, e.at)
+}
+
+// undoLoose drops what was paid without a job after the save that was loaded: it will be paid again. Only today's payments,
+// and only for a jump of up to two game days: another profile can have had the same time.
+func (b *logbook) undoLoose(game string, from, to uint32, now int64) {
+	if from <= to || from-to > 2*24*60 {
+		return
+	}
+	undone := func(g string, job int64, t uint32, at int64) bool {
+		return g == game && job == 0 && t > to && t <= from && now-at < 24*3600_000
+	}
+	f := &b.file
+	loose, stops := len(f.Loose), len(f.Stops)
+	f.Loose = slices.DeleteFunc(f.Loose, func(c cost) bool { return undone(c.Game, 0, c.GameTime, c.At) })
+	f.Stops = slices.DeleteFunc(f.Stops, func(s *fuelStop) bool { return undone(s.Game, s.Job, s.GameTime, s.At) })
+	if loose != len(f.Loose) || stops != len(f.Stops) {
+		b.changed()
 	}
 }
 
@@ -430,7 +521,32 @@ func (b *logbook) drive(litres, km float64, truck string) {
 	if j.Truck == "" {
 		j.Truck = truck
 	}
-	b.changed()
+	b.dirty = true // no new revision: the page gets the current job with every state, not the whole book
+}
+
+// current is a copy of the job on the road.
+func (b *logbook) current() *job {
+	j := b.find(b.file.Current)
+	if j == nil {
+		return nil
+	}
+	c := *j
+	c.Costs = slices.Clone(j.Costs)
+	return &c
+}
+
+// removeLoose deletes a cost without a job.
+func (b *logbook) removeLoose(at int64, kind string, amount int64) bool {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	for i, c := range b.file.Loose {
+		if c.At == at && c.Kind == kind && c.Amount == amount {
+			b.file.Loose = slices.Delete(b.file.Loose, i, i+1)
+			b.changed()
+			return true
+		}
+	}
+	return false
 }
 
 func (b *logbook) remove(id int64) bool {

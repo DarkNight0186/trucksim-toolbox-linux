@@ -32,7 +32,7 @@ type gameWatch struct {
 	mu      sync.Mutex
 	scanned time.Time
 	current *gameInfo
-	ver     *string
+	homes   map[string]documentFolder // where the games of this session kept their documents, also with -homedir
 }
 
 var game = &gameWatch{}
@@ -40,7 +40,11 @@ var game = &gameWatch{}
 func (g *gameWatch) info() *gameInfo {
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	if time.Since(g.scanned) > time.Second {
+	pause := time.Second
+	if g.current == nil {
+		pause = 3 * time.Second // looking for a new game reads the name of every process
+	}
+	if time.Since(g.scanned) > pause {
 		g.scan()
 		g.scanned = time.Now()
 	}
@@ -49,23 +53,14 @@ func (g *gameWatch) info() *gameInfo {
 
 func (g *gameWatch) running() bool { return g.info() != nil }
 
-func (g *gameWatch) runningAs(key string) bool {
-	i := g.info()
-	return i != nil && i.key == key
-}
-
-func (g *gameWatch) version() *string {
+func (g *gameWatch) knownHomes() (out []documentFolder) {
+	g.info()
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	return g.ver
-}
-
-func (g *gameWatch) setVersion(pid int, v string) {
-	g.mu.Lock()
-	defer g.mu.Unlock()
-	if g.current != nil && g.current.pid == pid {
-		g.ver = &v
+	for _, k := range sortedKeys(g.homes) {
+		out = append(out, g.homes[k])
 	}
+	return
 }
 
 func processName(pid int) string {
@@ -80,7 +75,7 @@ func (g *gameWatch) scan() {
 		return
 	}
 	previous := g.current
-	g.current, g.ver = nil, nil
+	g.current = nil
 	entries, _ := os.ReadDir("/proc")
 	for _, e := range entries {
 		pid, err := strconv.Atoi(e.Name())
@@ -90,6 +85,11 @@ func (g *gameWatch) scan() {
 		name := processName(pid)
 		if key, ok := gameProcess[name]; ok {
 			g.current = describeGame(pid, key, strings.HasSuffix(name, ".exe"))
+			if g.homes == nil {
+				g.homes = map[string]documentFolder{}
+			}
+			kind := map[bool]string{true: "Proton", false: "native"}[g.current.proton]
+			g.homes[key+kind] = documentFolder{key: key, path: g.current.home, kind: kind}
 			logf("%s detected (%s); documents: %s", strings.ToUpper(key), map[bool]string{true: "Proton", false: "native"}[g.current.proton],
 				filepath.Join(g.current.home, gameFolders[key]))
 			return
@@ -218,8 +218,10 @@ func documentFolders() (out []documentFolder) {
 				out = append(out, d)
 			}
 		}
-		if i := game.info(); i != nil && i.key == key {
-			add(i.home, map[bool]string{true: "Proton", false: "native"}[i.proton])
+		for _, h := range game.knownHomes() {
+			if h.key == key {
+				add(h.path, h.kind)
+			}
 		}
 		add(data, "native")
 		add(filepath.Join(user, ".var/app/com.valvesoftware.Steam/.local/share"), "Flatpak")
@@ -230,16 +232,6 @@ func documentFolders() (out []documentFolder) {
 	}
 	sort.SliceStable(out, func(a, b int) bool { return out[a].at.After(out[b].at) })
 	return
-}
-
-func findHome(key string) string {
-	for _, d := range documentFolders() {
-		if d.key == key {
-			return filepath.Dir(d.path)
-		}
-	}
-	user, _ := os.UserHomeDir()
-	return filepath.Join(user, ".local/share")
 }
 
 // ---- Steam ----
@@ -265,7 +257,29 @@ func steamRoots() (out []string) {
 
 var libraryPath = regexp.MustCompile(`"path"\s+"([^"]+)"`)
 
-func steamLibraries() (out []string) {
+var libraries struct {
+	sync.Mutex
+	at   time.Time
+	list []string
+}
+
+// steamLibraries is asked for several times with every look of the page, so it remembers the answer for a moment.
+func steamLibraries() []string {
+	libraries.Lock()
+	defer libraries.Unlock()
+	if libraries.at.IsZero() || time.Since(libraries.at) > 5*time.Second {
+		libraries.list, libraries.at = readLibraries(), time.Now()
+	}
+	return libraries.list
+}
+
+func forgetLibraries() {
+	libraries.Lock()
+	libraries.at = time.Time{}
+	libraries.Unlock()
+}
+
+func readLibraries() (out []string) {
 	seen := map[string]bool{}
 	add := func(l string) {
 		if !seen[l] {
@@ -289,49 +303,4 @@ func steamLibraries() (out []string) {
 		}
 	}
 	return
-}
-
-type vdf struct {
-	value    string
-	children map[string]*vdf // keys in lower case
-}
-
-func (v *vdf) get(path ...string) *vdf {
-	for _, p := range path {
-		if v == nil {
-			return nil
-		}
-		v = v.children[strings.ToLower(p)]
-	}
-	return v
-}
-
-var vdfToken = regexp.MustCompile(`"((?:\\.|[^"\\])*)"|([{}])`)
-
-func parseVDF(text string) *vdf {
-	root := &vdf{children: map[string]*vdf{}}
-	stack, key, hasKey := []*vdf{root}, "", false
-	for _, m := range vdfToken.FindAllStringSubmatch(text, -1) {
-		top := stack[len(stack)-1]
-		switch {
-		case m[2] == "{" && hasKey:
-			n := &vdf{children: map[string]*vdf{}}
-			top.children[strings.ToLower(key)] = n
-			stack, hasKey = append(stack, n), false
-		case m[2] == "}":
-			if len(stack) > 1 {
-				stack = stack[:len(stack)-1]
-			}
-			hasKey = false
-		case m[2] == "":
-			text := strings.NewReplacer(`\\`, `\`, `\"`, `"`).Replace(m[1])
-			if hasKey {
-				top.children[strings.ToLower(key)] = &vdf{value: text}
-			} else {
-				key = text
-			}
-			hasKey = !hasKey
-		}
-	}
-	return root
 }

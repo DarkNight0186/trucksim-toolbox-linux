@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/binary"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -21,6 +22,8 @@ func newWorld(t *testing.T) *world {
 	t.Setenv("HOME", home)
 	t.Setenv("XDG_DATA_HOME", "")
 	t.Setenv("XDG_CONFIG_HOME", "")
+	forgetLibraries()
+	t.Cleanup(forgetLibraries)
 	steam := filepath.Join(home, ".local/share/Steam")
 	docs := filepath.Join(home, ".local/share/Euro Truck Simulator 2")
 	for _, d := range []string{steam + "/steamapps/common", docs + "/mod", docs + "/profiles/4A6F"} {
@@ -162,5 +165,55 @@ func TestVersions(t *testing.T) {
 	}
 	if siiText(`K\xc3\xb6ln \"x\"`) != `Köln "x"` {
 		t.Error(siiText(`K\xc3\xb6ln \"x\"`))
+	}
+}
+
+func TestFloodedLog(t *testing.T) {
+	w := newWorld(t)
+	mods, lines := []string{}, []string{}
+	for i := range 150 {
+		n := fmt.Sprintf("mod%d", i)
+		writeZip(w.d.path+"/mod/"+n+".scs", map[string]string{"manifest.sii": manifest(n, ""), "def/" + n + ".sii": "x"})
+		mods = append(mods, n+"|"+n)
+	}
+	for i := range 60000 {
+		lines = append(lines, fmt.Sprintf("00:10:00.000 : <ERROR> [model] broken '/vehicle/x%d.pmd'", i%3000))
+	}
+	w.log("", mods, append(lines, "00:20:00.000 : <ERROR> [model] broken '"+w.d.path+"/mod/mod149.scs'")...)
+	begin := time.Now()
+	r := w.check()
+	if took := time.Since(begin); took > 5*time.Second {
+		t.Error("too slow:", took)
+	}
+	if r.Headline != "Most likely: mod149" {
+		t.Error(r.Headline)
+	}
+}
+
+// Some game versions may end their log in another way. The plugin still says that it was unloaded.
+func TestCleanEndByPlugin(t *testing.T) {
+	w := newWorld(t)
+	shmDir = t.TempDir()
+	defer func() { shmDir = "/dev/shm" }()
+	put := func(active byte, session int64) {
+		tele, head := make(raw, telemetryBytes), make(raw, eventsHeader)
+		tele[atActive], tele[atGame] = active, active
+		head[0] = eventsVersion
+		binary.LittleEndian.PutUint64(head[16:], uint64(session))
+		os.WriteFile(shmDir+"/TSGPSTelemetry", tele, 0600)
+		os.WriteFile(shmDir+"/TSGPSEvents", head, 0600)
+	}
+	w.log("", nil, "00:01:00.000 : something new at the end")
+	put(0, time.Now().UnixMilli())
+	if r := w.check(); r.Outcome != "closed" {
+		t.Error(r.Outcome)
+	}
+	put(1, time.Now().UnixMilli())
+	if r := w.check(); r.Outcome != "stopped" {
+		t.Error("a crash was taken for a normal end")
+	}
+	put(0, time.Now().Add(-time.Hour).UnixMilli())
+	if r := w.check(); r.Outcome != "stopped" {
+		t.Error("the end of another session was used")
 	}
 }

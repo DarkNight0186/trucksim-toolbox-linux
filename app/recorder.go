@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"syscall"
 	"time"
 )
@@ -84,11 +85,14 @@ func readTelemetry() (t telemetry) {
 	t.active, t.paused = r[atActive] != 0, r[atPaused] != 0
 	t.game = map[uint32]string{1: "ets2", 2: "ats"}[r.u32(atGame)]
 	t.time = r.u32(atTime)
-	t.fuel, t.odometer = r.f32(atFuel), r.f32(atOdometer)
+	t.fuel, t.odometer = finite(r.f32(atFuel)), finite(r.f32(atOdometer))
 	brand, name := r.str(atTruckBrand, 64), r.str(atTruckName, 64)
 	t.truck = strings.TrimSpace(brand + " " + strings.TrimSpace(strings.TrimPrefix(name, brand)))
 	return
 }
+
+// otherPlugin is true while the game runs a plugin version whose data this program does not know.
+var otherPlugin atomic.Bool
 
 // readEvents returns what happened since the cursor. The plugin clears the list at every game start, which gives a new session.
 func readEvents(c cursor) (out []event, next cursor, missed bool) {
@@ -98,9 +102,14 @@ func readEvents(c cursor) (out []event, next cursor, missed bool) {
 	}
 	defer f.Close()
 	head := make(raw, eventsHeader)
-	if _, err := f.ReadAt(head, 0); err != nil || head.u32(0) != eventsVersion || head.u32(4) != eventsCapacity {
+	if _, err := f.ReadAt(head, 0); err != nil || head.u32(0) == 0 { // 0: the game is just starting
 		return nil, c, false
 	}
+	if head.u32(0) != eventsVersion || head.u32(4) != eventsCapacity {
+		otherPlugin.Store(true)
+		return nil, c, false
+	}
+	otherPlugin.Store(false)
 	last, session := head.u32(8), head.i64(16)
 	if session != c.Session {
 		c = cursor{Session: session}
@@ -129,7 +138,7 @@ func readEvents(c cursor) (out []event, next cursor, missed bool) {
 			}
 			break
 		}
-		e := event{at: r.i64(8), gameTime: r.u32(16), x: r.f64(24), z: r.f64(32), kind: r.str(40, 32), values: map[string]string{}}
+		e := event{at: r.i64(8), gameTime: r.u32(16), x: finite(r.f64(24)), z: finite(r.f64(32)), kind: r.str(40, 32), values: map[string]string{}}
 		for i := range min(int(r.u32(4)), eventsAttributes) {
 			a := 72 + i*(64+48)
 			if name := r.str(a, 64); name != "" {
@@ -177,13 +186,23 @@ func (r *recorder) step() {
 		r.book.dirty = true
 		r.book.mu.Unlock()
 	}
-	if t.active && !t.paused {
-		r.book.clock(t.time)
+	if t.active && !t.paused && next.Session == from.Session { // right after a start, t can still be of the session before
+		r.book.clock(r.game, t.time)
 	}
 	r.fuel.step(r.book, t)
 	r.measure(t)
 	r.last = t
 	r.book.save(len(events) > 0)
+}
+
+// safeStep keeps recording should one second go wrong.
+func (r *recorder) safeStep() {
+	defer func() {
+		if e := recover(); e != nil {
+			logOnce("step", "a step of the recorder failed: %v", e)
+		}
+	}()
+	r.step()
 }
 
 // measure adds the fuel burnt since the last second. Jumps are refuelling, a new truck or a loaded save, not driving.
@@ -196,6 +215,30 @@ func (r *recorder) measure(t telemetry) {
 		return
 	}
 	r.book.drive(litres, km, t.truck)
+}
+
+// cleanEnd is true when the plugin was unloaded in order during the session of this log. A crash leaves it marked as active.
+func cleanEnd(started, ended time.Time) bool {
+	f := openShared("TSGPSEvents")
+	if f == nil {
+		return false
+	}
+	defer f.Close()
+	head := make(raw, eventsHeader)
+	if _, err := f.ReadAt(head, 0); err != nil || head.u32(0) == 0 {
+		return false
+	}
+	session := time.UnixMilli(head.i64(16))
+	if session.Before(started.Add(-2*time.Second)) || session.After(ended.Add(2*time.Second)) {
+		return false // of another session
+	}
+	if f := openShared("TSGPSTelemetry"); f != nil {
+		defer f.Close()
+		r := make(raw, atGame+4)
+		_, err := f.ReadAt(r, 0)
+		return err == nil && r[atActive] == 0 && r.u32(atGame) == 0
+	}
+	return false
 }
 
 // lastPlayed is the game that wrote its log last.

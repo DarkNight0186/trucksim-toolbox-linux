@@ -11,8 +11,26 @@ import (
 	"time"
 )
 
+var (
+	logMu   sync.Mutex
+	logTail []string
+)
+
+// logf prints a line and remembers the last hundred for the report: started from a menu, nobody sees the output.
 func logf(format string, args ...any) {
-	fmt.Println(time.Now().Format("15:04:05") + "  " + fmt.Sprintf(format, args...))
+	line := time.Now().Format("01-02 15:04:05") + "  " + fmt.Sprintf(format, args...)
+	fmt.Println(line)
+	logMu.Lock()
+	defer logMu.Unlock()
+	if logTail = append(logTail, line); len(logTail) > 100 {
+		logTail = append([]string{}, logTail[len(logTail)-100:]...)
+	}
+}
+
+func recentLog() []string {
+	logMu.Lock()
+	defer logMu.Unlock()
+	return append([]string{}, logTail...)
 }
 
 var logged sync.Map

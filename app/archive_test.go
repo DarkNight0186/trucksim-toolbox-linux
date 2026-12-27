@@ -207,3 +207,24 @@ func TestLockedZip(t *testing.T) {
 		t.Error(string(x), err)
 	}
 }
+
+// A folder that lists itself many times must not keep the check busy for ever.
+func TestEndlessFolders(t *testing.T) {
+	f, _ := os.Create(filepath.Join(t.TempDir(), "x"))
+	defer f.Close()
+	f.WriteString("*a\n*b\n")
+	a := &hashArchive{f: f, version: 1, entries: map[uint64][]hashEntry{}}
+	dir := []hashEntry{{dir: true, size: 6}}
+	names := []string{""}
+	for depth := 0; depth < 14; depth++ {
+		var next []string
+		for _, n := range names {
+			a.entries[a.hash(n)] = dir
+			next = append(next, strings.TrimPrefix(n+"/a", "/"), strings.TrimPrefix(n+"/b", "/"))
+		}
+		names = next
+	}
+	if len(a.names()) != 0 {
+		t.Error(a.names())
+	}
+}
